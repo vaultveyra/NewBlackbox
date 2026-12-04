@@ -1,0 +1,117 @@
+name: Veyra Stage 9.11 Engine Build-Only Baseline
+
+on:
+  push:
+    branches:
+      - "veyra/stage-9-11-baseline"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: veyra-stage-9-11-baseline
+  cancel-in-progress: false
+
+jobs:
+  compile-only:
+    name: pinned-engine-debug-compile
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout pinned Engine baseline
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: Verify the only delta is this build workflow
+        shell: bash
+        run: |
+          set -euo pipefail
+          PINNED="89b59836c66f173756a4ae258cf379a957649820"
+          HEAD_SHA="$(git rev-parse HEAD)"
+          PARENT_SHA="$(git rev-parse HEAD^)"
+          echo "PINNED_ENGINE_COMMIT=$PINNED"
+          echo "WORKFLOW_COMMIT=$HEAD_SHA"
+          echo "WORKFLOW_COMMIT_PARENT=$PARENT_SHA"
+          test "$PARENT_SHA" = "$PINNED"
+          git diff --name-only "$PINNED" "$HEAD_SHA" | tee /tmp/stage-9-11-delta.txt
+          test "$(cat /tmp/stage-9-11-delta.txt)" = ".github/workflows/veyra-stage-9-11-baseline.yml"
+          test -z "$(git status --porcelain)"
+          echo "SOURCE_TREE_DELTA=NONE"
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK command-line tools
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+
+      - name: Install pinned Android SDK and NDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager --install \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;29.0.13846066"
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager --list_installed
+
+      - name: Record build environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat /etc/os-release
+          java -version
+          chmod +x ./gradlew
+          ./gradlew --version
+          echo "EXPECTED_AGP=8.13.2"
+          echo "EXPECTED_KOTLIN_ANDROID=1.9.23"
+          echo "EXPECTED_COMPILE_SDK=35"
+          echo "EXPECTED_NDK=29.0.13846066"
+
+      - name: Record app debug runtime dependency graph
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon --console=plain :app:dependencies --configuration debugRuntimeClasspath
+
+      - name: Record Bcore debug runtime dependency graph
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon --console=plain :Bcore:dependencies --configuration debugRuntimeClasspath
+
+      - name: Compile debug app and Engine modules only
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon --stacktrace --console=plain \
+            :app:assembleDebug \
+            :Bcore:assembleDebug \
+            :black-reflection:assemble \
+            :compiler:assemble
+
+      - name: Verify no source modifications and report build outputs locally
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "$(git status --porcelain --untracked-files=no)"
+          echo "BUILD_TASKS=app:assembleDebug,Bcore:assembleDebug,black-reflection:assemble,compiler:assemble"
+          find app/build/outputs Bcore/build/outputs black-reflection/build compiler/build -type f \
+            \( -name "*.apk" -o -name "*.aar" -o -name "*.jar" \) -printf "%p %s bytes\\n" 2>/dev/null || true
+          echo "ARTIFACT_UPLOAD=DISABLED"
+          echo "TELEGRAM_DELIVERY=DISABLED"
+          echo "RELEASE_SIGNING=NOT_INVOKED"
+          echo "TESTS=NOT_RUN_IN_COMPILE_ONLY_BASELINE"
+
+# Deliberately absent:
+# - workflow_dispatch
+# - release assembly/signing
+# - Telegram secrets or external delivery
+# - upload-artifact / release / deploy steps

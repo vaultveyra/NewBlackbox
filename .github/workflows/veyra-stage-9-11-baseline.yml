@@ -41,6 +41,101 @@ jobs:
           test -z "$(git status --porcelain)"
           echo "SOURCE_TREE_DELTA=NONE"
 
+      - name: Inspect pinned local binary metadata (read-only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          from hashlib import sha256
+          from zipfile import ZipFile, BadZipFile
+          import re
+          import subprocess
+
+          root = Path(".")
+          files = [
+              root / "Bcore/src/main/assets/empty.jar",
+              root / "Bcore/src/main/assets/junit.jar",
+              root / "app/libs/StateView-v3.0.6.aar",
+              root / "app/libs/catloading-release.aar",
+              root / "app/libs/floatingview-release.aar",
+              root / "Bcore/src/main/cpp/Dobby/arm64-v8a/libdobby.a",
+              root / "Bcore/src/main/cpp/Dobby/armeabi-v7a/libdobby.a",
+              root / "Bcore/src/main/cpp/Dobby/dobby.h",
+              *sorted((root / "Bcore/src/main/cpp/xdl").glob("*.[ch]")),
+              root / "Bcore/src/main/cpp/xdl.h",
+          ]
+
+          def run_tool(args):
+              try:
+                  p = subprocess.run(args, text=True, stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT, check=False)
+                  return p.returncode, p.stdout.splitlines()
+              except Exception as exc:
+                  return 127, [type(exc).__name__ + ": " + str(exc)]
+
+          for path in files:
+              if not path.is_file():
+                  print("MISSING", path.as_posix())
+                  continue
+              data = path.read_bytes()
+              print(f"FILE path={path.as_posix()} bytes={len(data)} sha256={sha256(data).hexdigest()}")
+
+              if path.suffix.lower() in {".jar", ".aar"}:
+                  try:
+                      with ZipFile(path) as archive:
+                          names = archive.namelist()
+                          license_names = [
+                              n for n in names
+                              if re.search(r"(^|/)(LICENSE|LICENCE|NOTICE|COPYING)([._-]|$)", n, re.I)
+                          ]
+                          metadata = [
+                              n for n in names
+                              if n.upper().endswith("META-INF/MANIFEST.MF")
+                              or (n.startswith("META-INF/maven/") and n.endswith("/pom.properties"))
+                          ]
+                          print(f"  ZIP entries={len(names)}")
+                          print("  LICENSE_NOTICE_ENTRIES=" + (";".join(license_names) if license_names else "NONE"))
+                          for name in metadata:
+                              raw = archive.read(name).decode("utf-8", errors="replace")
+                              if name.endswith("pom.properties"):
+                                  props = {}
+                                  for line in raw.splitlines():
+                                      line=line.strip()
+                                      if line and not line.startswith(("#","!")) and "=" in line:
+                                          k,v=line.split("=",1)
+                                          if k in {"groupId","artifactId","version"}:
+                                              props[k]=v
+                                  print(f"  POM_PROPERTIES {name} {props}")
+                              else:
+                                  selected = [
+                                      x.strip() for x in raw.splitlines()
+                                      if re.match(r"(?i)^(Implementation-Title|Implementation-Version|Specification-Title|Specification-Version|Bundle-SymbolicName|Bundle-Version):", x.strip())
+                                  ]
+                                  print(f"  MANIFEST_METADATA {name} {selected[:20]}")
+                          if not license_names:
+                              print("  EMBEDDED_LICENSE_NOTICE=NOT_FOUND")
+                  except BadZipFile:
+                      print("  ZIP_METADATA=NOT_A_VALID_ZIP")
+              elif path.suffix.lower() == ".a":
+                  rc, members = run_tool(["ar","t",str(path)])
+                  print(f"  AR_LIST exit={rc} members={members[:120]}")
+                  rc, symbols = run_tool(["nm","-g","--defined-only",str(path)])
+                  filtered = [x for x in symbols if re.search(r"Dobby|BuildVersion|Hook|Instrument|SymbolResolver",x,re.I)]
+                  print(f"  AR_SYMBOLS exit={rc} selected={filtered[:100]}")
+                  rc, strings = run_tool(["strings",str(path)])
+                  candidates = [x for x in strings if re.search(r"Dobby|version|commit|build|[0-9a-f]{12,40}",x,re.I)]
+                  print(f"  VERSION_LIKE_STRINGS exit={rc} selected={candidates[:100]}")
+              elif path.suffix.lower() in {".c",".h"}:
+                  text = data.decode("utf-8", errors="replace")
+                  lines = text.splitlines()
+                  notices = [
+                      f"{i+1}:{line.strip()}" for i,line in enumerate(lines[:80])
+                      if re.search(r"SPDX-License-Identifier|Copyright|Licensed under|Permission is hereby granted",line,re.I)
+                  ]
+                  print(f"  SOURCE_LINES={len(lines)} HEADER_NOTICE_LINES={notices[:30]}")
+          PY
+
       - name: Set up JDK 21
         uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
         with:

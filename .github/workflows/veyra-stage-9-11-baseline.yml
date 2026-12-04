@@ -24,6 +24,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - name: Verify the only delta is this build workflow
         shell: bash
@@ -31,11 +32,10 @@ jobs:
           set -euo pipefail
           PINNED="89b59836c66f173756a4ae258cf379a957649820"
           HEAD_SHA="$(git rev-parse HEAD)"
-          PARENT_SHA="$(git rev-parse HEAD^)"
           echo "PINNED_ENGINE_COMMIT=$PINNED"
           echo "WORKFLOW_COMMIT=$HEAD_SHA"
-          echo "WORKFLOW_COMMIT_PARENT=$PARENT_SHA"
-          test "$PARENT_SHA" = "$PINNED"
+          git merge-base --is-ancestor "$PINNED" "$HEAD_SHA"
+          echo "PINNED_COMMIT_IS_ANCESTOR=TRUE"
           git diff --name-only "$PINNED" "$HEAD_SHA" | tee /tmp/stage-9-11-delta.txt
           test "$(cat /tmp/stage-9-11-delta.txt)" = ".github/workflows/veyra-stage-9-11-baseline.yml"
           test -z "$(git status --porcelain)"
@@ -104,7 +104,7 @@ jobs:
           test -z "$(git status --porcelain --untracked-files=no)"
           echo "BUILD_TASKS=app:assembleDebug,Bcore:assembleDebug,black-reflection:assemble,compiler:assemble"
           find app/build/outputs Bcore/build/outputs black-reflection/build compiler/build -type f \
-            \( -name "*.apk" -o -name "*.aar" -o -name "*.jar" \) -printf "%p %s bytes\\n" 2>/dev/null || true
+            \( -name "*.apk" -o -name "*.aar" -o -name "*.jar" \) -printf "%p %s bytes\n" 2>/dev/null || true
           echo "ARTIFACT_UPLOAD=DISABLED"
           echo "TELEGRAM_DELIVERY=DISABLED"
           echo "RELEASE_SIGNING=NOT_INVOKED"

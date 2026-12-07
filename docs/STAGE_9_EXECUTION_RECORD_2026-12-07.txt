@@ -1,0 +1,84 @@
+NEWBLACKBOX — STAGE 9 EXECUTION RECORD
+Date: 2026-12-07
+Repository: vaultveyra/NewBlackbox
+Execution branch: veyra/stage-9-10-9-44-implementation
+Base ref: main
+Base commit: 89b59836c66f173756a4ae258cf379a957649820
+
+1. USER AUTHORIZATION
+The user explicitly approved all three controlling specifications:
+- Stage 9.44 — Unified Virtual-User Deletion Implementation Blueprint.
+- Stage 9.45 C0 REV68 — User Registry and Deletion Contract, including Addendum 49.
+- Stage 9.10 REV6 — AccountManager Composite Clone Scope Implementation Specification.
+
+Approval authorizes implementation on an isolated project-owned Fork branch only. It does not authorize changes to upstream, Fork main, VeyraVault main, PR #4, real user accounts, passwords, userData, authTokens, sessions, Clone records, or device data.
+
+2. BRANCH AND REPOSITORY SAFETY
+- Fork main was re-read immediately before branch creation.
+- Repository permissions at execution time included admin=true and push=true.
+- Branch was created from the exact base SHA above.
+- Post-creation compare confirmed the new branch and main were identical (0 ahead / 0 behind).
+- Existing baseline branch history was not cherry-picked.
+- The Stage 9.11 build-only workflow was not copied: its trigger is restricted to the old baseline branch, so copying it unchanged would not run on this implementation branch.
+- Do not modify public upstream ALEX5402/NewBlackbox.
+- Do not modify Fork main.
+- Do not modify VeyraVault main or dependency pointers.
+- PR #4 must remain OPEN / DRAFT / UNMERGED. Its current feature/main divergence must be handled only in a separate reviewed reconciliation task.
+- Never dispatch the Telegram distribution workflow. No signing, release, upload or deployment is authorized here.
+
+3. NON-NEGOTIABLE DATA PRESERVATION
+AccountManager:
+- New durable ownership key is exactly (virtualPackageName, virtualUserId).
+- Capture trusted Binder PID/UID and an immutable ProcessRecord/process-incarnation snapshot at entry.
+- Carry the captured scope through Session and every asynchronous callback.
+- Do not accept caller-supplied Bundle/package strings as caller identity.
+- Preserve legacy numeric-only accounts.conf byte-for-byte.
+- No automatic migration, copy, split, re-key, owner inference, deletion, fallback inheritance or dual-write for legacy rows.
+- New composite scope must not inherit ambiguous legacy credentials or tokens.
+- Never clear userData while invalidating an authToken.
+- TokenCache lookup, expiry, invalidation and cleanup must use symmetric composite scope predicates.
+
+Virtual-user deletion:
+- An operation for user U must never mutate user V or global state.
+- Persist lifecycle/tombstone state before teardown; fail closed for DELETING/DELETED identities.
+- Preserve user ID retirement and idempotent, resumable failure semantics.
+- Do not report successful deletion unless all required stages and postconditions are confirmed.
+- No destructive test may use a valuable Clone or production account/session data.
+
+4. EXECUTION ORDER AND ACCEPTANCE
+Phase A — Contract freeze:
+- Freeze all USER_MANAGER and ACCOUNT_MANAGER Binder method classes, trusted identity source, user-ID rules, process-generation binding, startup order, store schema and lock order.
+- Confirm all active AIDL declarations are classified once; resolve any source/spec mismatch before code changes.
+
+Phase B — AccountManager:
+- Implement immutable trusted AccountScope/process snapshot and consistent PID registry synchronization.
+- Implement a separate versioned composite store and symmetric TokenCache operations.
+- Propagate immutable scope and process incarnation through Session/callbacks.
+- Keep accounts.conf unchanged.
+
+Phase C — Registry/deletion:
+- Implement the accepted C0/C1 registry and typed result foundation.
+- Implement the Stage 9.44 deletion coordinator in dependency order, with exact-scope subsystem cleanup and resumable failures.
+- C1-T294..T296 remain blocked unless the documented foreign-Binder possession prerequisite is independently reproduced. Do not bypass negative controls.
+
+Required validation (all initially OPEN / NOT RUN):
+- 37 Stage 9.10 synthetic AccountManager tests, using fake Binder identities, fake accounts and temporary stores only.
+- Stage 9.44 T1–T100 regression suite, including deterministic concurrency, restart, failure-injection, sibling-preservation and idempotency cases.
+- C0/C1 readiness tests, subject to their explicit prerequisites.
+- Exact-head CI, source readback and API 27/current emulator evidence before marking any work VERIFIED.
+- Physical-device checks, if later authorized by the accepted plan, must use disposable synthetic identities only.
+
+5. RELEASE AND INTEGRATION GATES
+- No VeyraVault Engine dependency-pointer change until Engine implementation and synthetic tests pass; integration is a separate reviewed commit.
+- Stage 9.14 provenance/license/NOTICE remains a separate release blocker.
+- No signed or commercial release while Stage 9.14 is unresolved.
+
+6. CURRENT CHECKPOINT
+- Authorization: RECORDED.
+- Isolated branch: CREATED and verified at the approved base SHA.
+- This commit: DOCUMENTATION ONLY.
+- Engine source changes: NOT STARTED.
+- AccountManager synthetic tests: 0 / 37 executed.
+- Stage 9.44 deletion tests: 0 / 100 executed.
+- Emulator/device validation: NOT RUN.
+- Main/upstream/PR #4: untouched by this execution branch operation.

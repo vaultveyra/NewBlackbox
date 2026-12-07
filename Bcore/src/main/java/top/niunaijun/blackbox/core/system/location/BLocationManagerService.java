@@ -183,17 +183,17 @@ public class BLocationManagerService extends IBLocationManagerService.Stub imple
 
     @Override
     public void setGlobalCell(BCell cell) {
-        mutateGlobalConfig(() -> mGlobalConfig.cell = cell);
+        mutateGlobalConfig(state -> state.global.cell = cell);
     }
 
     @Override
     public void setGlobalAllCell(List<BCell> cells) {
-        mutateGlobalConfig(() -> mGlobalConfig.allCell = cells);
+        mutateGlobalConfig(state -> state.global.allCell = cells);
     }
 
     @Override
     public void setGlobalNeighboringCell(List<BCell> cells) {
-        mutateGlobalConfig(() -> mGlobalConfig.neighboringCellInfo = cells);
+        mutateGlobalConfig(state -> state.global.neighboringCellInfo = cells);
     }
 
     @Override
@@ -264,7 +264,7 @@ public class BLocationManagerService extends IBLocationManagerService.Stub imple
 
     @Override
     public void setGlobalLocation(BLocation location) {
-        mutateGlobalConfig(() -> mGlobalConfig.location = location);
+        mutateGlobalConfig(state -> state.global.location = location);
     }
 
     @Override
@@ -275,13 +275,13 @@ public class BLocationManagerService extends IBLocationManagerService.Stub imple
     }
 
     private void mutateUserConfig(int userId, String packageName, UserConfigMutation mutation) {
-        boolean saved = withActiveUser(userId, () -> commitConfigMutation(() -> {
-            mutation.apply(getOrCreateConfigLocked(userId, packageName));
+        boolean saved = withActiveUser(userId, () -> commitConfigMutation(candidate -> {
+            mutation.apply(getOrCreateConfig(candidate, userId, packageName));
         }));
         requirePersisted(saved, "user fake-location configuration");
     }
 
-    private void mutateGlobalConfig(Runnable mutation) {
+    private void mutateGlobalConfig(ConfigStateMutation mutation) {
         requirePersisted(commitConfigMutation(mutation), "global fake-location configuration");
     }
 
@@ -291,24 +291,24 @@ public class BLocationManagerService extends IBLocationManagerService.Stub imple
         }
     }
 
-    private boolean commitConfigMutation(Runnable mutation) {
+    /**
+     * Mutations are prepared on a detached candidate. Readers continue seeing
+     * the previous published state until AtomicFile reports a successful commit.
+     * Writers serialize through mConfigWriteLock, but no config monitor is held
+     * across disk I/O.
+     */
+    private boolean commitConfigMutation(ConfigStateMutation mutation) {
         synchronized (mConfigWriteLock) {
-            ConfigState before = null;
+            ConfigState candidate;
             byte[] encoded;
             try {
                 synchronized (mConfigLock) {
-                    before = snapshotConfigLocked();
-                    mutation.run();
-                    ConfigState after = snapshotConfigLocked();
-                    encoded = encodeConfig(after);
+                    candidate = snapshotConfigLocked();
                 }
+                mutation.apply(candidate);
+                encoded = encodeConfig(candidate);
             } catch (RuntimeException failure) {
-                Slog.e(TAG, "Fake-location config snapshot/mutation failed", failure);
-                if (before != null) {
-                    synchronized (mConfigLock) {
-                        restoreConfigLocked(before);
-                    }
-                }
+                Slog.e(TAG, "Fake-location candidate mutation/encoding failed", failure);
                 return false;
             }
 
@@ -319,15 +319,34 @@ public class BLocationManagerService extends IBLocationManagerService.Stub imple
                 Slog.e(TAG, "Fake-location config persistence threw", failure);
                 saved = false;
             }
-            if (saved) {
-                return true;
+            if (!saved) {
+                return false;
             }
 
             synchronized (mConfigLock) {
-                restoreConfigLocked(before);
+                restoreConfigLocked(candidate);
             }
-            return false;
+            return true;
         }
+    }
+
+    private BLocationConfig getOrCreateConfig(ConfigState state, int userId,
+                                               String packageName) {
+        if (state == null || userId < 0 || packageName == null || packageName.isEmpty()) {
+            throw new IllegalArgumentException("A valid virtual user and package are required");
+        }
+        HashMap<String, BLocationConfig> packages = state.users.get(userId);
+        if (packages == null) {
+            packages = new HashMap<>();
+            state.users.put(userId, packages);
+        }
+        BLocationConfig config = packages.get(packageName);
+        if (config == null) {
+            config = new BLocationConfig();
+            config.pattern = BLocationManager.CLOSE_MODE;
+            packages.put(packageName, config);
+        }
+        return config;
     }
 
     private ConfigState snapshotConfigLocked() {
@@ -718,7 +737,7 @@ public class BLocationManagerService extends IBLocationManagerService.Stub imple
             }
         }
 
-        boolean persisted = commitConfigMutation(() -> mLocationConfigs.remove(userId));
+        boolean persisted = commitConfigMutation(candidate -> candidate.users.remove(userId));
         if (!persisted) {
             return false;
         }
@@ -766,6 +785,10 @@ public class BLocationManagerService extends IBLocationManagerService.Stub imple
 
     private interface UserConfigMutation {
         void apply(BLocationConfig config);
+    }
+
+    private interface ConfigStateMutation {
+        void apply(ConfigState candidate);
     }
 
     private static final class ConfigState {

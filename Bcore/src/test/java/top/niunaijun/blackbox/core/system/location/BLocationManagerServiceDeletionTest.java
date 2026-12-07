@@ -22,7 +22,9 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import top.niunaijun.blackbox.core.system.user.BUserManagerService;
@@ -174,6 +176,39 @@ public class BLocationManagerServiceDeletionTest {
     }
 
     @Test
+    public void readersSeeOnlyPublishedConfigWhileAtomicWriteIsInFlight() throws Exception {
+        TestUserAccess access = createUserAccess(16);
+        TestFilePersistence persistence = new TestFilePersistence(
+                new File(temporaryFolder.getRoot(), "fake-location-publish.conf"));
+        BLocationManagerService service = createService(
+                access, persistence, new QueuePoster(), new AtomicInteger());
+        persistence.blockNextWrite();
+
+        AtomicReference<Throwable> writeFailure = new AtomicReference<>();
+        Thread writer = new Thread(() -> {
+            try {
+                service.setPattern(16, "com.example.alpha", BLocationManager.OWN_MODE);
+            } catch (Throwable failure) {
+                writeFailure.set(failure);
+            }
+        });
+        writer.start();
+
+        assertTrue("writer must reach the AtomicFile barrier",
+                persistence.writeStarted.await(2, TimeUnit.SECONDS));
+        assertEquals("uncommitted candidate must remain invisible",
+                BLocationManager.CLOSE_MODE,
+                service.getPattern(16, "com.example.alpha"));
+
+        persistence.allowWrite.countDown();
+        writer.join(2000L);
+        assertFalse("config writer should finish after release", writer.isAlive());
+        assertNull(writeFailure.get());
+        assertEquals(BLocationManager.OWN_MODE,
+                service.getPattern(16, "com.example.alpha"));
+    }
+
+    @Test
     public void binderDeathCancelsOnlyItsListenerAndRemoveIsIdempotent() throws Exception {
         TestUserAccess access = createUserAccess(21, 22);
         TestFilePersistence persistence = new TestFilePersistence(
@@ -260,6 +295,13 @@ public class BLocationManagerServiceDeletionTest {
             implements BLocationManagerService.ConfigPersistence {
         private final File file;
         volatile boolean failNextWrite;
+        volatile CountDownLatch writeStarted;
+        volatile CountDownLatch allowWrite;
+
+        void blockNextWrite() {
+            writeStarted = new CountDownLatch(1);
+            allowWrite = new CountDownLatch(1);
+        }
 
         TestFilePersistence(File file) {
             this.file = file;
@@ -284,6 +326,22 @@ public class BLocationManagerServiceDeletionTest {
 
         @Override
         public synchronized boolean write(byte[] bytes) {
+            CountDownLatch started = writeStarted;
+            CountDownLatch release = allowWrite;
+            if (started != null && release != null) {
+                writeStarted = null;
+                allowWrite = null;
+                started.countDown();
+                try {
+                    if (!release.await(2, TimeUnit.SECONDS)) {
+                        return false;
+                    }
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return false;
+                }
+            }
+
             AtomicFile atomicFile = new AtomicFile(file);
             FileOutputStream output = null;
             try {

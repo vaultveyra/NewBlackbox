@@ -3,6 +3,8 @@ package top.niunaijun.blackbox.core.system.accounts;
 import android.accounts.Account;
 
 import java.util.List;
+import java.util.Iterator;
+import java.util.Map;
 
 /** Pure synthetic-testable operations for composite-scoped account tokens. */
 public final class AccountTokenOperations {
@@ -28,7 +30,15 @@ public final class AccountTokenOperations {
                     if (matchedAccounts != null) {
                         matchedAccounts.add(entry.account);
                     }
-                    removed |= entry.authTokens.values().remove(authToken);
+                    Iterator<Map.Entry<String, String>> tokens =
+                            entry.authTokens.entrySet().iterator();
+                    while (tokens.hasNext()) {
+                        Map.Entry<String, String> token = tokens.next();
+                        if (authToken.equals(token.getValue())) {
+                            tokens.remove();
+                            removed = true;
+                        }
+                    }
                 }
             }
         }

@@ -174,10 +174,15 @@ public class BUserManagerService extends IBUserManagerService.Stub implements IS
                     loaded.add(info);
                 }
             }
-            synchronized (mUsers) {
-                mUsers.clear();
-                for (BUserInfo info : loaded) {
-                    mUsers.put(info.id, info);
+            // Preserve the established lock order (mUserLock -> mUsers)
+            // while publishing the fully-read snapshot. No file I/O occurs
+            // inside either monitor.
+            synchronized (mUserLock) {
+                synchronized (mUsers) {
+                    mUsers.clear();
+                    for (BUserInfo info : loaded) {
+                        mUsers.put(info.id, info);
+                    }
                 }
             }
             return true;

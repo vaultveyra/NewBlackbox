@@ -1,0 +1,149 @@
+NEWBLACKBOX — STAGE 9.44 / C2
+COORDINATOR IMPLEMENTATION PLAN — REVISION 1
+Date: 2026-12-07
+Parent branch: veyra/stage-9-10-9-44-implementation
+Base checkpoint: c6a39bf960985b2ae32fccaf514345679d0dcd96
+Status: APPROVED SCOPE / DESIGN RECORD; SOURCE WORK NOT YET VERIFIED
+
+======================================================================
+0. GOVERNANCE AND EXECUTION BOUNDARY
+======================================================================
+This document is committed before the next C2 source change, as required by
+the project workflow. Implementation is limited to the project-owned Fork
+branch named above. Do not write to Fork main, upstream ALEX5402/NewBlackbox,
+VeyraVault main, or VeyraVault PR #4.
+
+Approval already recorded in the conversation on 2026-12-07:
+- Stage 9.44 Unified Virtual-User Deletion Blueprint.
+- Stage 9.45 C0 REV68, including Addendum 49.
+- Stage 9.10 REV6.
+
+Preservation constraints:
+- Synthetic fixtures only. Do not open, read, copy, migrate, split, re-key,
+  mutate, or delete accounts.conf or any real account/password/userData/token/
+  Session/Clone/device-private data.
+- Never assign package ownership to numeric-only legacy AccountManager rows.
+- Preserve global settings and sibling virtual users.
+- No signing, release, upload, distribution, deployment, or Telegram workflow.
+- PR #4 remains OPEN / DRAFT / UNMERGED.
+- Never report SUCCESS unless every required cleanup postcondition has been
+  verified and the DELETED tombstone is durable.
+
+======================================================================
+1. SOURCE-CONFIRMED BLOCKERS AT THE BASE CHECKPOINT
+======================================================================
+1. BUserManagerService.deleteUser() still executes the legacy destructive
+   sequence under mUserLock and mUsers; it does not use the durable deletion
+   journal or a typed result.
+2. BPackageManagerService.deleteUser() holds mPackages and calls
+   uninstallPackageAsUser(), which acquires mInstallLock first. The install
+   path acquires mInstallLock then mPackages: an inversion/deadlock exists.
+3. uninstallPackageAsUser() ignores negative executor results and continues
+   removing package metadata; BPackageSettings.save() returns a boolean that
+   must be checked.
+4. RemoveUserExecutor and RemoveAppExecutor ignore FileUtils.deleteDir()
+   outcomes and return success unconditionally.
+5. FileUtils.deleteDir() does not handle a null directory listing and does
+   not provide a verified, root-confined result.
+6. BActivityManagerService.getOrCreateSpaceLocked() can create a UserSpace
+   without lifecycle validation. BJobManagerService keys records by
+   processName+jobId (not userId) and cancel/cancelAll are placeholders.
+7. BLocationManagerService has user-scoped listeners/configuration, but
+   listener cancellation, user-config purge and persisted write failure are
+   not exposed as result-bearing deletion hooks.
+8. The 34-method AccountManager surface has composite-scope read/write support,
+   but the legacy numeric-only accounts.conf must remain untouched. Removal
+   applies only to proven exact composite keys.
+
+======================================================================
+2. IMPLEMENTATION ORDER — NO SUCCESS SHORTCUTS
+======================================================================
+C2.1 — Package/storage failure correctness (first source slice)
+A. Add a verified recursive deletion utility with:
+   - explicit allowed-root boundary;
+   - canonical path containment checks;
+   - symlink rejection before descending;
+   - null-list and permission/error handling;
+   - absent target as idempotent success;
+   - final path-absence verification.
+B. Make RemoveUserExecutor verify CE, DE, external app-data and per-user OBB
+   targets under their exact roots. Make RemoveAppExecutor verify package-code
+   removal. Return failure if any required path remains.
+C. Refactor per-user package uninstall to use mInstallLock -> short mPackages
+   snapshots/updates; do not hold mPackages during process, filesystem or
+   Binder work. Stop immediately on executor failure. Persist and verify the
+   userState update; do not remove package metadata on a failed cleanup.
+D. Replace deleteUser's live mPackages.values() iteration with a stable package
+   name snapshot and per-package re-resolution while holding the outer
+   install serialization lock.
+
+C2.1 acceptance:
+- Synthetic tests: absent path succeeds idempotently; successful tree removal
+  leaves no target; null list/failed child/symlink/out-of-root target fails
+  closed and does not traverse outside the root.
+- Forced RemoveUserExecutor failure is propagated; no package metadata/user
+  state is reported removed after failure.
+- Package snapshot is stable; sibling user's installed state/package code
+  remains unchanged.
+- Concurrent install and delete use one documented lock order and never hold
+  mPackages while awaiting mInstallLock.
+
+C2.2 — Typed lifecycle coordinator and durable journal integration
+A. Add deleteUserWithResult(int) to IBUserManagerService while retaining the
+   legacy void method as a strict wrapper that throws on non-success.
+B. Serialize deletion by mUserOperationLock. Reject protected/default/unknown
+   IDs; call UserRegistryStore.beginDeletion() before destructive work.
+C. Record monotonically increasing completed stages through
+   updateDeletionProgress(). On any failure, persist markDeletionRetryable()
+   and return PARTIAL_RETRYABLE/FAILED with safe subsystem/path diagnostics.
+D. Resume the same operationId on retry/restart; never free/reuse the numeric
+   ID. Remove the user.conf row only after all service/data postconditions pass.
+E. Persist STAGE_VERIFIED and call markDeletedAfterVerification() only after
+   all mandatory hooks return success and independent readback verifies absence.
+
+C2.2 acceptance:
+- duplicate request returns the in-flight or terminal durable operation;
+- unknown/protected IDs are rejected without side effects;
+- each injected stage failure leaves a retryable journal and never returns
+  SUCCESS;
+- process restart resumes unfinished stages with the same operationId;
+- final ID allocator high-water mark never decreases or reissues the ID.
+
+C2.3 — Subsystem hooks and recreation barriers
+A. Block new activity/service/intent-sender/user-space creation for
+   non-ACTIVE identities; permit only existing callback drain/teardown paths
+   under an explicit internal capability.
+B. Add exact-user ActivityManager/ActiveServices/IntentSender teardown and
+   verify UserSpace removal. Reject late callbacks before state recreation.
+C. Fix JobRecord identity to include userId and package/process identity;
+   wire schedule/query/cancel/cancelAll to real host scheduling/cancellation.
+D. Add interruptible location listener tasks and exact-user removal; persist
+   removal with a result-bearing save and preserve global/sibling configs.
+E. Purge exact composite AccountScope records/sessions/cache only. Never touch
+   legacy accounts.conf. Report unresolved legacy ownership separately.
+F. Purge notifications and channels for target user only.
+G. Clean user-level CE/DE/external/OBB roots and host Remark/AppList metadata
+   after core cleanup, then verify shortcuts fail closed on stale identity.
+
+C2.3 acceptance:
+- T83–T100 plus applicable T1–T82 regression cases, synthetic-only;
+- same package installed by U and V: deletion of U preserves V;
+- same Job/processName for U and V: cancellation is isolated;
+- active listener stops promptly; no busy-spin;
+- late Binder callbacks cannot recreate deleted UserSpace/account/location;
+- legacy accounts.conf bytes are never accessed or changed;
+- restart after every durable stage resumes safely;
+- shortcut token cannot launch a different/reused identity.
+
+======================================================================
+3. CURRENT EXECUTION DECISION
+======================================================================
+The first source write must be C2.1 only, with its tests and exact-head CI.
+C2.2/C2.3 must not be claimed complete or enabled until their hooks and tests
+are implemented. If a dependency cannot truthfully report completion, the
+coordinator remains PARTIAL_RETRYABLE and the UI/API must not report success.
+
+This plan does not authorize destructive testing on a real profile, real
+account, host preference store, or physical-device user data.
+
+END OF REVISION 1

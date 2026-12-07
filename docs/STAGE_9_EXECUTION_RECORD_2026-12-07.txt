@@ -1083,3 +1083,56 @@ Repository boundaries:
 - No release/signing/artifact upload/deployment/Telegram action ran.
 
 END ACCOUNTMANAGER ADMISSION / TOKEN / NESTED-LEASE CHECKPOINT
+
+
+======================================================================
+32. RE-ENTRANT GATE OWNERSHIP / LATEST CI SUBMISSION
+Date: 2026-12-07
+
+Source changes:
+- UserAdmissionGate now tracks an in-flight count per Java thread as well as
+  the global in-flight total.
+- After close, only a thread that already owns a target-user lease may acquire
+  a nested lease. Fresh threads remain rejected.
+- leave() by a non-owner thread throws an invariant exception and cannot
+  decrement another thread's in-flight count.
+- A global counter underflow check is also enforced.
+- Added/expanded UserAdmissionGateTest for nested owner-thread work after close,
+  fresh-thread rejection, timeout/reopen and unmatched-leave safety.
+- Corrected AccountScopeAdmissionTest.awaitClosed invocation to match the
+  helper's millisecond timeout signature.
+
+Exact source head submitted:
+da6a783e7cefea916ccda015a369dfda46912607
+
+CI:
+- Run 47892091092 / run number 145.
+- Last observed state: install pinned Android SDK/NDK step in progress.
+- Gradle tests/build step had not started at the last status read.
+- Therefore the new re-entrant Gate source/test changes are NOT YET VERIFIED.
+- Prior run 47891529050 failed only at compilation of the synthetic
+  AccountScopeAdmissionTest due to the wrong awaitClosed argument signature;
+  this was corrected before the latest submission.
+
+Previous source verification remains separate:
+- Gate-recovery implementation at 4e916755d7f48e5166da1b289ed48917451f7977
+  passed CI run 47883247164.
+- That older green run does not verify the subsequent AccountManager purge,
+  Session callback lease, token invalidation, bucket materialization or
+  re-entrant Gate changes.
+
+Outstanding:
+- Exact-head CI for da6a783e7cefea916ccda015a369dfda46912607.
+- ACC-DEL-11 source/test acceptance is present in design but still requires
+  explicit deterministic bucket-materialization test evidence.
+- Notification cleanup remains blocked by hash-only integer host identity;
+  no ambiguous notification cancellation is allowed.
+- Activity/UserSpace, Jobs, host metadata and shortcut hooks remain incomplete.
+- Stage 9.10 37 contractual cases remain short of 37/37 acceptance.
+- Integrated Stage 9.44 T1-T100 and emulator/device validation remain NOT RUN.
+
+No real account, credential, token, Session, Clone or device-private data was
+accessed or changed. PR #4 remains OPEN / DRAFT / UNMERGED; Fork main,
+upstream and VeyraVault main remain untouched.
+
+END RE-ENTRANT GATE / CI SUBMISSION CHECKPOINT

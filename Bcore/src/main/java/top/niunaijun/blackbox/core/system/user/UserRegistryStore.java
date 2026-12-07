@@ -616,8 +616,10 @@ public final class UserRegistryStore {
             }
             if (record.lifecycleCode == BUserLifecycleState.DELETE_FAILED_RETRYABLE
                     && (!record.retryable || record.errorCode == null
-                    || record.errorCode.isEmpty())) {
-                throw new IOException("retryable deletion record is missing failure details");
+                    || record.errorCode.isEmpty()
+                    || record.completedStage >= BUserDeletionResult.STAGE_VERIFIED)) {
+                throw new IOException(
+                        "retryable deletion record has invalid failure details or verified stage");
             }
             if (record.lifecycleCode == BUserLifecycleState.DELETED
                     && (record.completedStage != BUserDeletionResult.STAGE_VERIFIED

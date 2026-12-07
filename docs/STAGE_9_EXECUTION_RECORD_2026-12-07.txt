@@ -1258,3 +1258,83 @@ Protected boundaries and data preservation:
 - Fork main, upstream main, VeyraVault main and PR #4 remain untouched.
 
 END ACTIVITYMANAGER / USERSPACE SOURCE AUDIT
+
+
+======================================================================
+35. EXACT-HEAD CI SUCCESS — ACCOUNTMANAGER / ADMISSION / TOKEN CHECKPOINT
+Date: 2026-12-07
+
+Exact source commit tested:
+da6a783e7cefea916ccda015a369dfda46912607
+
+Workflow:
+- Run ID: 47892091092
+- Run number: 145
+- Attempt: 2 (retry of the failed dependency-fetch attempt; same source SHA)
+- Job ID: 146888373997
+- Job name: isolated-debug-build-and-unit-tests
+- Job conclusion: SUCCESS
+- Gradle output: BUILD SUCCESSFUL in 3m 12s
+- Post-build clean-worktree assertion: SUCCESS
+  (test -z "$(git status --porcelain)")
+- Generated/untracked source changes: none reported by the workflow.
+- Workflow artifacts: none uploaded.
+
+Verified tasks from the exact Job log:
+- :Bcore:testDebugUnitTest — SUCCESS
+- :Bcore:assembleDebug — SUCCESS
+- :black-reflection:assemble — SUCCESS
+- :compiler:assemble — SUCCESS
+- :app:testDebugUnitTest — SUCCESS
+- :app:assembleDebug — SUCCESS
+- :app:assembleDebugAndroidTest — SUCCESS (instrumentation APK compile/package only)
+
+Attempt 1 failed before tests due Maven Central HTTP 429 fetching
+org.robolectric:nativeruntime-dist-compat:1.0.18. Attempt 2 completed with
+the same exact source commit and no source workaround or dependency change.
+The 429 event is recorded as transient external dependency rate limiting, not
+a source-code test failure.
+
+Verification meaning and limits:
+- The Bcore and app JVM unit-test Gradle tasks executed and passed.
+- Affected Debug application/modules compiled and assembled.
+- Android instrumentation test APK compiled and packaged; no emulator or
+  physical-device instrumentation invocation was present.
+- The workflow uploaded no JUnit XML/report artifacts. Therefore no exact
+  per-class/per-method executed-test count is asserted here.
+- CI does not prove live Binder race behavior, real authenticator integration,
+  API 27/current Android runtime compatibility on hardware, or actual Clone
+  deletion.
+
+Verified source scope:
+- The tested source commit includes CompositeAccountStore exact-user atomic
+  purge, AccountManager Session/mutation/cache admission leases, owner-thread
+  re-entrant UserAdmissionGate, nested-lease tests, token invalidation utility,
+  and account-scope validation/admission tests described in Section 31/32.
+- This is a green exact-head CI checkpoint for those source changes; it is not
+  a 37/37 Stage 9.10 acceptance claim and not a complete Stage 9.44 C2.3 claim.
+- Later commits on this branch after da6a783... are documentation-only
+  Addendum/Execution Record commits; no source file changed after the tested
+  source head.
+
+Current phase disposition:
+- AccountManager teardown code + admission/token/gate JVM CI: VERIFIED on
+  da6a783e7cefea916ccda015a369dfda46912607 for the tasks listed above.
+- ACC-DEL-11 deterministic lazy-bucket materialization assertion must still
+  be checked against the exact tests and acceptance table; do not infer it
+  from the general CI pass.
+- Stage 9.10 contractual cases: NOT 37/37 accepted.
+- Stage 9.44 remaining Jobs, Activity/UserSpace, Notification, host metadata
+  and shortcut hooks: NOT IMPLEMENTED / NOT VERIFIED as recorded in Addenda
+  9.O, 9.P, 9.K and the earlier cross-audit.
+- Integrated Stage 9.44 T1-T100: NOT RUN.
+- Emulator / physical device / live Binder / authenticator validation: NOT RUN.
+
+Protected boundaries:
+- The workflow ran only on vaultveyra/NewBlackbox branch
+  veyra/stage-9-10-9-44-implementation.
+- Fork main, ALEX5402 upstream main, VeyraVault main and PR #4 were not
+  modified. PR #4 remains OPEN / DRAFT / UNMERGED.
+- No signing, release, upload, deployment or Telegram step was run.
+
+END EXACT-HEAD CI SUCCESS CHECKPOINT

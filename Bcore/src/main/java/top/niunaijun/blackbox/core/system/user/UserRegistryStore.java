@@ -273,6 +273,14 @@ public final class UserRegistryStore {
         }
     }
 
+    public boolean isUserDeletionInProgress(int userId) throws IOException {
+        synchronized (mLock) {
+            UserRecord record = cachedStateLocked().records.get(userId);
+            return record != null
+                    && record.lifecycleCode == BUserLifecycleState.DELETING;
+        }
+    }
+
     public int getHighWaterUserId() throws IOException {
         synchronized (mLock) {
             return cachedStateLocked().highWaterUserId;

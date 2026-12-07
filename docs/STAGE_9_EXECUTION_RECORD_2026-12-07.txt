@@ -1544,3 +1544,33 @@ Governance:
 - No real Clone process or device state was touched.
 
 END DURABLE JOB OWNER LEDGER DESIGN CHECKPOINT
+
+
+======================================================================
+41. JOB HOST-NAMESPACE / PROCESS-LOCK ORDER REQUIREMENT
+Date: 2026-12-07
+
+Startup order source evidence:
+BlackBoxSystem.startup() adds BJobManagerService before BProcessManagerService
+and calls systemReady() in list order. BProcessManagerService.getUsingBPidL()
+is called from startProcessLocked() while mProcessLock is held.
+
+Design consequence:
+- JobOwnerStore must load and validate during BJobManagerService.systemReady()
+  before ProcessManager begins accepting starts.
+- ProcessManager must consult an immutable in-memory reserved-bpid snapshot;
+  it must not read the disk store or take its lock while mProcessLock is held.
+- JobManager must not hold its store lock while entering ProcessManager,
+  Binder, PackageManager or host JobScheduler.
+- Host Job IDs share one UID-wide namespace. A pending-job snapshot alone
+  cannot prevent an unrelated native host caller from racing the same ID.
+  The high virtual range must be exclusive to virtual jobs, with first-party
+  callsites audited and unmediated third-party schedulers treated as a blocker.
+
+Governance:
+- C2 plan Addendum 9.S was committed before any ProcessManager/JobManager
+  integration.
+- The current milestone remains store-only. No host Scheduler, process slot
+  allocator or native Job callsite was changed.
+
+END JOB HOST-NAMESPACE / LOCK-ORDER CHECKPOINT

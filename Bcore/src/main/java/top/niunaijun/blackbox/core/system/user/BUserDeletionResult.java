@@ -72,6 +72,9 @@ public final class BUserDeletionResult implements Parcelable {
         retryable = retryValue == 1;
         errorCode = source.readString();
         ArrayList<String> components = source.createStringArrayList();
+        if (components == null) {
+            throw new BadParcelableException("failedComponents must not be null");
+        }
         failedComponents = immutableCopy(components);
         try {
             validate(userId, operationId, statusCode, completedStage, retryable,
@@ -140,13 +143,41 @@ public final class BUserDeletionResult implements Parcelable {
                 throw new IllegalArgumentException("invalid failed component");
             }
         }
+        boolean noOperation = statusCode == STATUS_NOT_FOUND
+                || statusCode == STATUS_INVALID_PROTECTED_USER;
+        if (noOperation && operationId != 0L) {
+            throw new IllegalArgumentException("status without an operation must use operationId 0");
+        }
+        if (!noOperation && operationId == 0L) {
+            throw new IllegalArgumentException("status requires a durable operation ID");
+        }
         if (statusCode == STATUS_SUCCESS
                 && (completedStage != STAGE_VERIFIED || retryable
-                || retryRequired(failedComponents))) {
-            throw new IllegalArgumentException("SUCCESS requires VERIFIED completion");
+                || retryRequired(failedComponents) || errorCode != null)) {
+            throw new IllegalArgumentException(
+                    "SUCCESS requires VERIFIED, non-retryable completion without failures");
         }
-        if (statusCode == STATUS_IN_PROGRESS && operationId == 0L) {
-            throw new IllegalArgumentException("IN_PROGRESS requires an operation ID");
+        if (statusCode == STATUS_ALREADY_DELETED
+                && (completedStage != STAGE_VERIFIED || retryable
+                || retryRequired(failedComponents) || errorCode != null)) {
+            throw new IllegalArgumentException(
+                    "ALREADY_DELETED requires a verified terminal record");
+        }
+        if (statusCode == STATUS_NOT_FOUND
+                && (completedStage != STAGE_NONE || retryable
+                || retryRequired(failedComponents) || errorCode != null)) {
+            throw new IllegalArgumentException("NOT_FOUND cannot carry operation state");
+        }
+        if ((statusCode == STATUS_PARTIAL_RETRYABLE || statusCode == STATUS_FAILED)
+                && (errorCode == null || errorCode.isEmpty())) {
+            throw new IllegalArgumentException("failure status requires an errorCode");
+        }
+        if (statusCode == STATUS_PARTIAL_RETRYABLE && !retryable) {
+            throw new IllegalArgumentException("PARTIAL_RETRYABLE must be retryable");
+        }
+        if (statusCode != STATUS_PARTIAL_RETRYABLE && retryable
+                && statusCode != STATUS_IN_PROGRESS) {
+            throw new IllegalArgumentException("unexpected retryable status");
         }
     }
 

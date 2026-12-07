@@ -1626,8 +1626,11 @@ Status:
 - Static source finding documented; no production caller exists yet.
 - No JobScheduler integration, ProcessManager integration, proxy callback
   routing, or deletion hook is approved by this addendum.
-- Exact-head CI for the extended 18-test source suite remains pending; do not
-  treat this documentation update as a test or implementation pass.
+- At the time this addendum was first written, exact-head CI was pending.
+  That status was superseded by Addendum 9.R.5: source/test SHA
+  37668370612e5505a8b90a7973f70cb6fd8ea3bf completed the configured CI tasks
+  successfully on run 47903281488, attempt 2. The process-boundary integration
+  requirements above remain open and are not covered by that Store-only CI.
 
 END JOB OWNER STORE PROCESS-BOUNDARY GATE
 

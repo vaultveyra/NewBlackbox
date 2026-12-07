@@ -54,6 +54,34 @@ public class UserRegistryStoreTest {
     }
 
     @Test
+    public void existingRegistryReconcilesLaterLegacyUsersAndDirectoryEvidence() throws Exception {
+        File file = registryFile("registry-later-legacy-evidence.bin");
+        UserRegistryStore initial = new UserRegistryStore(file);
+        initial.loadOrMigrate(Arrays.asList(0, 3),
+                Arrays.asList(1, 5));
+        assertEquals(5, initial.getHighWaterUserId());
+
+        // Simulate a legacy app build creating user 8 after the registry
+        // was first installed. User.conf proves ACTIVE; directory-only ID 11
+        // must be retired but must not be exposed as ACTIVE.
+        UserRegistryStore afterLegacyBuild = new UserRegistryStore(file);
+        afterLegacyBuild.loadOrMigrate(Arrays.asList(0, 3, 8),
+                Arrays.asList(1, 5, 11));
+        assertTrue(afterLegacyBuild.isUserActive(8));
+        assertFalse(afterLegacyBuild.isUserActive(11));
+        assertEquals(11, afterLegacyBuild.getHighWaterUserId());
+        assertEquals(12, afterLegacyBuild.reserveNextUserId());
+
+        // A missing low ID below high-water is not reopened from old evidence.
+        UserRegistryStore later = new UserRegistryStore(file);
+        later.loadOrMigrate(Arrays.asList(0, 3, 8, 9),
+                Collections.<Integer>emptyList());
+        assertFalse(later.isUserActive(9));
+        assertEquals(12, later.getHighWaterUserId());
+        assertEquals(13, later.reserveNextUserId());
+    }
+
+    @Test
     public void allocatorIsMonotonicAcrossRegistryReload() throws Exception {
         File file = registryFile("registry-reload.bin");
         UserRegistryStore first = new UserRegistryStore(file);

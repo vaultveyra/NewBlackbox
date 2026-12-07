@@ -10,7 +10,6 @@ interface IBUserManagerService {
     BUserInfo getUserInfo(int userId);
     boolean exists(int userId);
     BUserInfo createUser(int userId);
-    BUserInfo createUserWithNextId();
     List<BUserInfo> getUsers();
     void deleteUser(int userId);
 }

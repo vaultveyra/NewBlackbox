@@ -245,6 +245,12 @@ public class JobOwnerStoreTest {
         assertEquals(a.slotLeaseGeneration, restoredB.slotLeaseGeneration);
         assertEquals(2, afterRestart.loadAll().size());
         assertTrue(afterRestart.isBpidReserved(12));
+
+        JobOwnerStore.JobEntry afterRestartNext = afterRestart.reserveJob(
+                owner(9, "com.example.nine", "com.example.nine", 90),
+                13, Collections.<Integer>emptySet());
+        assertTrue(afterRestartNext.hostJobId > b.hostJobId);
+        assertTrue(afterRestartNext.slotLeaseGeneration > b.slotLeaseGeneration);
     }
 
     @Test
@@ -305,6 +311,114 @@ public class JobOwnerStoreTest {
         } catch (IOException expected) {
             // Expected.
         }
+    }
+
+    @Test
+    public void persistedDuplicateHostIdsAndDuplicateOwnerKeysFailClosed()
+            throws Exception {
+        MemoryStorage storage = new MemoryStorage();
+        JobOwnerStore store = store(storage);
+        JobOwnerStore.JobEntry first = store.reserveJob(
+                owner(1, "com.example.one", "com.example.one", 1),
+                1, Collections.<Integer>emptySet());
+        JobOwnerStore.JobEntry second = store.reserveJob(
+                owner(2, "com.example.two", "com.example.two", 2),
+                2, Collections.<Integer>emptySet());
+        assertTrue(first.hostJobId != second.hostJobId);
+
+        byte[] duplicateHost = storage.bytes.clone();
+        int[][] offsets = recordOffsets(duplicateHost);
+        ByteBuffer.wrap(duplicateHost).putInt(
+                offsets[1][1], first.hostJobId);
+        rewritePayloadChecksum(duplicateHost);
+        assertCorrupt(duplicateHost);
+
+        byte[] duplicateOwner = storage.bytes.clone();
+        offsets = recordOffsets(duplicateOwner);
+        // Keep host IDs distinct but rewrite the second logical owner key to
+        // exactly match the first user/package/process/originalJobId.
+        ByteBuffer.wrap(duplicateOwner).putInt(
+                offsets[1][0], 1); // virtualUserId
+        ByteBuffer.wrap(duplicateOwner).putInt(
+                offsets[1][2], 1); // originalJobId
+        int firstPackageLength = ByteBuffer.wrap(duplicateOwner).getInt(20 + 4 + 8 + 4);
+        int secondPackageLengthOffset = offsets[1][3];
+        int firstPackageLengthOffset = offsets[0][3];
+        assertEquals(firstPackageLength,
+                ByteBuffer.wrap(duplicateOwner).getInt(secondPackageLengthOffset));
+        assertEquals(firstPackageLength,
+                ByteBuffer.wrap(duplicateOwner).getInt(firstPackageLengthOffset));
+        // The package and process bytes differ, so also copy the first
+        // variable-length identity strings into the second record.
+        copyEncodedString(duplicateOwner, firstPackageLengthOffset,
+                secondPackageLengthOffset);
+        copyEncodedString(duplicateOwner, offsets[0][4], offsets[1][4]);
+        rewritePayloadChecksum(duplicateOwner);
+        assertCorrupt(duplicateOwner);
+    }
+
+    @Test
+    public void identityLengthAndSlotGenerationExhaustionFailClosed()
+            throws Exception {
+        String tooLong = new String(new char[1025]).replace('\u0000', 'x');
+        assertInvalidOwner(1, tooLong, "com.example.one", 1);
+
+        MemoryStorage initial = new MemoryStorage();
+        JobOwnerStore store = store(initial);
+        store.reserveJob(owner(1, "com.example.one", "com.example.one", 1),
+                1, Collections.<Integer>emptySet());
+        byte[] exhausted = initial.bytes.clone();
+        ByteBuffer.wrap(exhausted).putLong(24, Long.MAX_VALUE);
+        rewritePayloadChecksum(exhausted);
+
+        JobOwnerStore exhaustedStore = store(new MemoryStorage(exhausted));
+        assertEquals(1, exhaustedStore.loadAll().size());
+        try {
+            exhaustedStore.reserveJob(owner(2, "com.example.two",
+                            "com.example.two", 2),
+                    2, Collections.<Integer>emptySet());
+            fail("slot lease generation overflow must fail closed");
+        } catch (IOException expected) {
+            // Expected.
+        }
+    }
+
+    /**
+     * Per record returns [userIdOffset, hostJobIdOffset, originalJobIdOffset,
+     * packageLengthOffset, processLengthOffset].
+     */
+    private static int[][] recordOffsets(byte[] bytes) throws IOException {
+        int cursor = 20;
+        cursor += 4 + 8; // next host ID + next slot generation
+        int count = ByteBuffer.wrap(bytes).getInt(cursor);
+        cursor += 4;
+        int[][] offsets = new int[count][5];
+        for (int i = 0; i < count; i++) {
+            offsets[i][3] = cursor;
+            int packageLength = ByteBuffer.wrap(bytes).getInt(cursor);
+            cursor += 4 + packageLength;
+            offsets[i][4] = cursor;
+            int processLength = ByteBuffer.wrap(bytes).getInt(cursor);
+            cursor += 4 + processLength;
+            offsets[i][0] = cursor; // userId
+            cursor += 4;
+            offsets[i][2] = cursor; // originalJobId
+            cursor += 4;
+            offsets[i][1] = cursor; // hostJobId
+            cursor += 4 + 4 + 8 + 4; // host ID, bpid, generation, state
+        }
+        if (cursor != bytes.length) {
+            throw new IOException("Unexpected Job owner test fixture layout");
+        }
+        return offsets;
+    }
+
+    private static void copyEncodedString(byte[] bytes, int fromOffset,
+                                          int toOffset) {
+        int length = ByteBuffer.wrap(bytes).getInt(fromOffset);
+        byte[] encoded = Arrays.copyOfRange(
+                bytes, fromOffset, fromOffset + 4 + length);
+        System.arraycopy(encoded, 0, bytes, toOffset, encoded.length);
     }
 
     private static void assertInvalidOwner(int userId, String packageName,

@@ -441,6 +441,10 @@ public class BUserManagerService extends IBUserManagerService.Stub implements IS
                 throw new IllegalStateException(
                         "Virtual user admission lease released by a non-owner thread");
             }
+            if (inFlight <= 0) {
+                throw new IllegalStateException(
+                        "Virtual user admission global in-flight counter underflow");
+            }
             if (owned == 1) {
                 inFlightByThread.remove(current);
             } else {

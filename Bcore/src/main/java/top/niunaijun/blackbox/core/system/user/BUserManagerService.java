@@ -16,6 +16,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 import top.niunaijun.blackbox.core.env.BEnvironment;
 import top.niunaijun.blackbox.core.system.ISystemService;
@@ -35,8 +36,10 @@ public class BUserManagerService extends IBUserManagerService.Stub implements IS
     // Serializes user.conf snapshots and registry state transitions. It is
     // never acquired while holding mUserLock or mUsers.
     private final Object mUserOperationLock = new Object();
-    // Serializes new per-user operations against the ACTIVE -> DELETING gate.
-    private final Object mLifecycleAdmissionLock = new Object();
+    // Each profile has an independent in-flight admission gate. No gate
+    // monitor is held across Binder, disk I/O or subsystem callbacks.
+    private final HashMap<Integer, UserAdmissionGate> mUserAdmissionGates =
+            new HashMap<>();
     private volatile UserRegistryStore mRegistry;
     private volatile boolean mRegistryReady;
     private volatile BUserDeletionCoordinator mDeletionCoordinator;
@@ -200,6 +203,7 @@ public class BUserManagerService extends IBUserManagerService.Stub implements IS
                 mUsers.put(userId, created);
             }
         }
+        openUserAdmission(userId);
         return created;
     }
 
@@ -237,7 +241,27 @@ public class BUserManagerService extends IBUserManagerService.Stub implements IS
             throw new RemoteException("Deletion coordinator is not ready");
         }
         synchronized (mUserOperationLock) {
-            synchronized (mLifecycleAdmissionLock) {
+            UserAdmissionGate gate = getUserAdmissionGate(userId);
+            final boolean drained;
+            try {
+                drained = gate.closeAndDrain(5000L);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                if (isRegistryActive(userId)) {
+                    gate.reopen();
+                }
+                RemoteException remote = new RemoteException(
+                        "Interrupted while draining active virtual-user operations");
+                remote.initCause(interrupted);
+                throw remote;
+            }
+            if (!drained) {
+                if (isRegistryActive(userId)) {
+                    gate.reopen();
+                }
+                throw new RemoteException(
+                        "Timed out draining active virtual-user operations; deletion was not started");
+            }
             try {
                 return coordinator.deleteUser(userId);
             } catch (IOException e) {
@@ -246,7 +270,6 @@ public class BUserManagerService extends IBUserManagerService.Stub implements IS
                         "Virtual-user deletion outcome is not safely committed");
                 remote.initCause(e);
                 throw remote;
-            }
             }
         }
     }
@@ -325,20 +348,81 @@ public class BUserManagerService extends IBUserManagerService.Stub implements IS
     }
 
     /**
-     * Runs one short user-scoped operation while serialized against deletion
-     * admission. Long-running listener workers must use read-only exists()
-     * checks instead of acquiring this gate, so deletion can drain them.
+     * Admits one operation against an ACTIVE profile. The per-user gate protects
+     * only the admission counter; the operation itself runs without holding a
+     * monitor, so synchronous Binder callbacks may safely re-enter this API.
      */
     public <T> T withActiveUser(int userId, ActiveUserOperation<T> operation)
             throws Exception {
         if (operation == null) {
             throw new IllegalArgumentException("active-user operation is null");
         }
-        synchronized (mLifecycleAdmissionLock) {
-            if (!isRegistryReady() || !isRegistryActive(userId)) {
-                throw new SecurityException("Virtual user is not ACTIVE: " + userId);
-            }
+        if (!isRegistryReady() || !isRegistryActive(userId)) {
+            throw new SecurityException("Virtual user is not ACTIVE: " + userId);
+        }
+        UserAdmissionGate gate = getUserAdmissionGate(userId);
+        gate.enter();
+        try {
             return operation.run();
+        } finally {
+            gate.leave();
+        }
+    }
+
+    private UserAdmissionGate getUserAdmissionGate(int userId) {
+        synchronized (mUserAdmissionGates) {
+            UserAdmissionGate gate = mUserAdmissionGates.get(userId);
+            if (gate == null) {
+                gate = new UserAdmissionGate();
+                mUserAdmissionGates.put(userId, gate);
+            }
+            return gate;
+        }
+    }
+
+    private void openUserAdmission(int userId) {
+        getUserAdmissionGate(userId).reopen();
+    }
+
+    static final class UserAdmissionGate {
+        private boolean accepting = true;
+        private int inFlight;
+
+        synchronized void enter() {
+            if (!accepting) {
+                throw new SecurityException("Virtual user admission is closed");
+            }
+            inFlight++;
+        }
+
+        synchronized void leave() {
+            if (inFlight > 0) {
+                inFlight--;
+            }
+            if (inFlight == 0) {
+                notifyAll();
+            }
+        }
+
+        boolean closeAndDrain(long timeoutMillis) throws InterruptedException {
+            long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
+            synchronized (this) {
+                accepting = false;
+                while (inFlight > 0) {
+                    long remaining = deadline - System.nanoTime();
+                    if (remaining <= 0L) {
+                        return false;
+                    }
+                    long millis = TimeUnit.NANOSECONDS.toMillis(remaining);
+                    int nanos = (int) (remaining - TimeUnit.MILLISECONDS.toNanos(millis));
+                    wait(millis, nanos);
+                }
+                return true;
+            }
+        }
+
+        synchronized void reopen() {
+            accepting = true;
         }
     }
 

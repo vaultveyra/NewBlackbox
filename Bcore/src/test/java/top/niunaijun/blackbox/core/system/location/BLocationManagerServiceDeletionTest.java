@@ -249,8 +249,10 @@ public class BLocationManagerServiceDeletionTest {
                 if (!active.contains(userId)) {
                     throw new SecurityException("synthetic user is not ACTIVE");
                 }
-                return operation.run();
             }
+            // Model a lease: keep only the admission decision under the lock.
+            // Running the callback outside the monitor allows Binder re-entry.
+            return operation.run();
         }
     }
 

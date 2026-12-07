@@ -1,6 +1,8 @@
 package top.niunaijun.blackbox.core.system;
 
 import android.content.pm.ApplicationInfo;
+import android.accounts.AccountManager;
+import android.os.Bundle;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -87,6 +89,45 @@ public class AccountScopeContractTest {
         } catch (IllegalArgumentException expected) {
             // Expected.
         }
+    }
+
+    @Test
+    public void inactiveUserAndUninstalledCallerCannotProduceAnAccountScope() {
+        ProcessCallerSnapshot caller =
+                snapshot(4206, 10042, "com.example.alpha", 5);
+        try {
+            AccountScopeResolver.createValidatedScope(
+                    caller, 5, false, true, 6L);
+            fail("deleting/inactive user must be rejected before account access");
+        } catch (SecurityException expected) {
+            // Expected.
+        }
+        try {
+            AccountScopeResolver.createValidatedScope(
+                    caller, 5, true, false, 7L);
+            fail("uninstalled caller package must be rejected");
+        } catch (SecurityException expected) {
+            // Expected.
+        }
+    }
+
+    @Test
+    public void callerBundleCannotReplaceAuthenticatedPackageUidOrPid() {
+        ProcessCallerSnapshot caller =
+                snapshot(4207, 10042, "com.example.alpha", 5);
+        AccountScope scope = new AccountScope(caller, 5, 8L);
+        Bundle hostile = new Bundle();
+        hostile.putString(AccountManager.KEY_ANDROID_PACKAGE_NAME, "com.example.beta");
+        hostile.putInt(AccountManager.KEY_CALLER_UID, 99999);
+        hostile.putInt(AccountManager.KEY_CALLER_PID, 99999);
+        hostile.putString("synthetic.extra", "preserved");
+
+        Bundle trusted = AccountScopeOptions.buildTrustedOptions(scope, hostile, true);
+        assertEquals("com.example.alpha",
+                trusted.getString(AccountManager.KEY_ANDROID_PACKAGE_NAME));
+        assertEquals(10042, trusted.getInt(AccountManager.KEY_CALLER_UID));
+        assertEquals(4207, trusted.getInt(AccountManager.KEY_CALLER_PID));
+        assertEquals("preserved", trusted.getString("synthetic.extra"));
     }
 
     @Test

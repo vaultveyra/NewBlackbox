@@ -248,8 +248,11 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
 
     @Override
     public Account[] getAccountsForPackage(String packageName, int uid, int userId) throws RemoteException {
-        
         AccountScope scope = captureCallerScope(userId);
+        validateTargetPackage(scope, packageName);
+        if (BUserHandle.getAppId(uid) != mPms.getAppId(packageName)) {
+            throw new SecurityException("Target package UID does not match virtual PackageManager");
+        }
         BUserAccounts userAccounts = getUserAccounts(scope);
         List<Account> accounts = new ArrayList<>();
         synchronized (userAccounts.lock) {
@@ -265,8 +268,8 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
 
     @Override
     public Account[] getAccountsByTypeForPackage(String type, String packageName, int userId) throws RemoteException {
-        
         AccountScope scope = captureCallerScope(userId);
+        validateTargetPackage(scope, packageName);
         BUserAccounts userAccounts = getUserAccounts(scope);
         List<Account> accounts = new ArrayList<>();
         synchronized (userAccounts.lock) {
@@ -524,8 +527,10 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
     }
 
     @Override
-    public void updateAppPermission(Account account, String authTokenType, int uid, boolean value) throws RemoteException {
-        
+    public void updateAppPermission(Account account, String authTokenType,
+                                    int uid, boolean value) throws RemoteException {
+        throw new UnsupportedOperationException(
+                "updateAppPermission is fail-closed and unsupported");
     }
 
     @Override
@@ -708,8 +713,12 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
     }
 
     @Override
-    public void addAccountAsUser(IAccountManagerResponse response, String accountType, String authTokenType, String[] requiredFeatures, boolean expectActivityLaunch, Bundle options, int userId) throws RemoteException {
-        
+    public void addAccountAsUser(IAccountManagerResponse response, String accountType,
+                                 String authTokenType, String[] requiredFeatures,
+                                 boolean expectActivityLaunch, Bundle options, int userId)
+            throws RemoteException {
+        throw new UnsupportedOperationException(
+                "addAccountAsUser is fail-closed and unsupported");
     }
 
     @Override
@@ -783,8 +792,11 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
     }
 
     @Override
-    public void confirmCredentialsAsUser(IAccountManagerResponse response, Account account, Bundle options, boolean expectActivityLaunch, int userId) throws RemoteException {
-        
+    public void confirmCredentialsAsUser(IAccountManagerResponse response, Account account,
+                                         Bundle options, boolean expectActivityLaunch, int userId)
+            throws RemoteException {
+        throw new UnsupportedOperationException(
+                "confirmCredentialsAsUser is fail-closed and unsupported");
     }
 
     @Override
@@ -836,8 +848,10 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
     }
 
     @Override
-    public Map getPackagesAndVisibilityForAccount(Account account, int userId) throws RemoteException {
-        return new HashMap<>();
+    public Map getPackagesAndVisibilityForAccount(Account account, int userId)
+            throws RemoteException {
+        throw new UnsupportedOperationException(
+                "getPackagesAndVisibilityForAccount is fail-closed and unsupported");
     }
 
     protected void saveCachedToken(BUserAccounts accounts,
@@ -928,10 +942,15 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         Objects.requireNonNull(account, "account cannot be null");
         Objects.requireNonNull(packageName, "packageName cannot be null");
         AccountScope scope = captureCallerScope(userId);
+        validateTargetPackage(scope, packageName);
         BUserAccounts userAccounts = getUserAccounts(scope);
         if (userAccounts == null)
             return false;
-        return setAccountVisibility(account, packageName, newVisibility, userAccounts);
+        boolean changed = setAccountVisibility(account, packageName, newVisibility, userAccounts);
+        if (changed) {
+            saveAllAccounts();
+        }
+        return changed;
     }
 
     @Override
@@ -939,6 +958,10 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         Objects.requireNonNull(account, "account cannot be null");
         Objects.requireNonNull(packageName, "packageName cannot be null");
         AccountScope scope = captureCallerScope(userId);
+        if (!AccountManager.PACKAGE_NAME_KEY_LEGACY_VISIBLE.equals(packageName)
+                && !AccountManager.PACKAGE_NAME_KEY_LEGACY_NOT_VISIBLE.equals(packageName)) {
+            validateTargetPackage(scope, packageName);
+        }
         BUserAccounts accounts = getUserAccounts(scope);
         if (AccountManager.PACKAGE_NAME_KEY_LEGACY_VISIBLE.equals(packageName)) {
             int visibility = getAccountVisibilityFromCache(account, packageName, accounts);
@@ -963,6 +986,7 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
     public Map getAccountsAndVisibilityForPackage(String packageName, String accountType, int userId) throws RemoteException {
         Map<Account, Integer> hashMap = new HashMap<>();
         AccountScope scope = captureCallerScope(userId);
+        validateTargetPackage(scope, packageName);
         BUserAccounts userAccounts = getUserAccounts(scope);
         synchronized (userAccounts.lock) {
             for (BAccount account : userAccounts.accounts) {
@@ -977,13 +1001,17 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
     }
 
     @Override
-    public void registerAccountListener(String[] accountTypes, String opPackageName, int userId) throws RemoteException {
-
+    public void registerAccountListener(String[] accountTypes, String opPackageName, int userId)
+            throws RemoteException {
+        throw new UnsupportedOperationException(
+                "registerAccountListener is fail-closed and unsupported");
     }
 
     @Override
-    public void unregisterAccountListener(String[] accountTypes, String opPackageName, int userId) throws RemoteException {
-
+    public void unregisterAccountListener(String[] accountTypes, String opPackageName, int userId)
+            throws RemoteException {
+        throw new UnsupportedOperationException(
+                "unregisterAccountListener is fail-closed and unsupported");
     }
 
     private boolean addAccountInternal(BUserAccounts accounts, Account account, String password,

@@ -49,7 +49,7 @@ public final class BUserDeletionResult implements Parcelable {
     public BUserDeletionResult(int userId, long operationId, int statusCode,
                                int completedStage, boolean retryable,
                                String errorCode, List<String> failedComponents) {
-        validate(userId, operationId, statusCode, completedStage,
+        validate(userId, operationId, statusCode, completedStage, retryable,
                 errorCode, failedComponents);
         this.userId = userId;
         this.operationId = operationId;
@@ -74,7 +74,7 @@ public final class BUserDeletionResult implements Parcelable {
         ArrayList<String> components = source.createStringArrayList();
         failedComponents = immutableCopy(components);
         try {
-            validate(userId, operationId, statusCode, completedStage,
+            validate(userId, operationId, statusCode, completedStage, retryable,
                     errorCode, failedComponents);
         } catch (IllegalArgumentException e) {
             throw new BadParcelableException(e);
@@ -111,8 +111,8 @@ public final class BUserDeletionResult implements Parcelable {
             };
 
     private static void validate(int userId, long operationId, int statusCode,
-                                 int completedStage, String errorCode,
-                                 List<String> failedComponents) {
+                                 int completedStage, boolean retryable,
+                                 String errorCode, List<String> failedComponents) {
         if (userId < 0) {
             throw new IllegalArgumentException("userId must be non-negative");
         }
@@ -141,7 +141,8 @@ public final class BUserDeletionResult implements Parcelable {
             }
         }
         if (statusCode == STATUS_SUCCESS
-                && (completedStage != STAGE_VERIFIED || retryRequired(failedComponents))) {
+                && (completedStage != STAGE_VERIFIED || retryable
+                || retryRequired(failedComponents))) {
             throw new IllegalArgumentException("SUCCESS requires VERIFIED completion");
         }
         if (statusCode == STATUS_IN_PROGRESS && operationId == 0L) {

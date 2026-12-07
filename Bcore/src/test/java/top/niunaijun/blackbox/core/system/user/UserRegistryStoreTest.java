@@ -48,9 +48,12 @@ public class UserRegistryStoreTest {
         UserRegistryStore restarted = new UserRegistryStore(file);
         restarted.loadOrMigrate(Arrays.asList(0, 3, 7, 11),
                 Arrays.asList(2, 9, 15));
-        // Existing registry is authoritative; migration does not silently
-        // rewrite it from newly-discovered legacy evidence.
-        assertEquals(10, restarted.getHighWaterUserId());
+        // The preexisting high-water mark protects the reserved ID 10.
+        // Newly observed user.conf ID 11 is reconciled as ACTIVE, while
+        // directory-only ID 15 is retired without being exposed as a user.
+        assertTrue(restarted.isUserActive(11));
+        assertFalse(restarted.isUserActive(15));
+        assertEquals(15, restarted.getHighWaterUserId());
     }
 
     @Test

@@ -1946,3 +1946,48 @@ Preservation:
 - No signing, release, artifact upload, deployment or Telegram step ran.
 
 END EXTENDED JOB OWNER STORE CI VERIFIED CHECKPOINT
+
+
+======================================================================
+49. JOBS SERVICE / HOST SCHEDULER / COLD CALLBACK SOURCE AUDIT
+Date: 2026-12-07
+Audited Engine source head: 859650c2b68cac29b0b4aadcdf6b7e4d2eb44e37
+
+Confirmed findings:
+- BJobManagerService keys records by processName + original jobId and ignores
+  userId in the lookup; packageName is also absent from the key.
+- Schedule returns the original JobInfo on resolve failure, creating a path
+  where IJobServiceProxy can pass it to the real host scheduler.
+- Current cancel is identity passthrough; cancelAll does no exact host
+  cancellation or verified removal.
+- IJobServiceProxy Schedule/Enqueue/Cancel contain fallback paths that can call
+  the host JobScheduler with untranslated arguments. CancelAll invokes the
+  host's original cancelAll after the virtual manager call.
+- AppJobServiceDispatcher resolves by current process identity and received
+  params.getJobId(), with no durable hostJobId reverse lookup or cold-process
+  owner bootstrap.
+- JobOwnerStore does not persist complete JobInfo/ServiceInfo callback metadata
+  or WorkItem payloads; a separate lossless bounded metadata contract is needed.
+- BProcessManagerService allocates :pN from currently running proxy processes,
+  not from durable pending-Job reservations.
+- BlackBoxSystem startup order registers BJobManagerService before
+  BProcessManagerService; a single authoritative system-process store owner can
+  be initialized before ProcessManager begins accepting allocations.
+
+Plan update committed first:
+- 7eb50248aabe6adfa8eec974ece4f0f133540a2b
+- Addendum 9.U freezes the integration sequence and adds acceptance IDs
+  JOB-ID-IDENTITY-01, JOB-HOST-FAILCLOSED-01, JOB-CANCEL-SCOPE-01,
+  JOB-CALLBACK-RESTORE-01, JOB-CALLBACK-OWNER-01, JOB-WORKITEM-01,
+  JOB-PROXY-SLOT-01 and JOB-HOST-NAMESPACE-01.
+
+Disposition:
+- Read-only audit and documentation only; no source files changed.
+- No real host/virtual Job, Clone, account/session/token, or device-private
+  state was touched.
+- Store-only code/test checkpoint remains CI VERIFIED on exact SHA
+  37668370612e5505a8b90a7973f70cb6fd8ea3bf, run 47903281488 attempt 2.
+- No production JobScheduler wiring, callback bootstrap, JobWorkItem support,
+  ProcessManager bpid reservation, or C2.3 deletion hook is marked complete.
+
+END JOBS SERVICE / CALLBACK INTEGRATION SOURCE AUDIT

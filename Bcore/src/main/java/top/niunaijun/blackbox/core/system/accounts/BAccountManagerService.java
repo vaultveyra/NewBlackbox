@@ -1041,24 +1041,12 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
                 return filterAccounts(userAccounts, Arrays.copyOf(accounts, accounts.length), callingPackage, includeManagedNotVisible);
             }
         } else {
-            int totalLength = 0;
             Account[] accountsArray;
-            synchronized (mUserAccountsMap) {
-                for (BUserAccounts bUserAccounts : mUserAccountsMap.values()) {
-                    totalLength += bUserAccounts.toAccounts().length;
-                }
-
-                if (totalLength == 0) {
-                    return EMPTY_ACCOUNT_ARRAY;
-                }
-                accountsArray = new Account[totalLength];
-                totalLength = 0;
-                for (BUserAccounts bUserAccounts : mUserAccountsMap.values()) {
-                    Account[] accountsOfType = bUserAccounts.toAccounts();
-                    System.arraycopy(accountsOfType, 0, accountsArray, totalLength,
-                            accountsOfType.length);
-                    totalLength += accountsOfType.length;
-                }
+            synchronized (userAccounts.lock) {
+                accountsArray = userAccounts.toAccounts();
+            }
+            if (accountsArray.length == 0) {
+                return EMPTY_ACCOUNT_ARRAY;
             }
             return filterAccounts(userAccounts, accountsArray, callingPackage,
                     includeManagedNotVisible);
@@ -1126,9 +1114,9 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
             IAccountManagerResponse response,
             Account[] accounts,
             String callingPackage,
-            int userId) {
+            AccountScope scope) {
 
-        if (needToStartChooseAccountActivity(accounts, callingPackage, userId)) {
+        if (needToStartChooseAccountActivity(accounts, callingPackage, scope)) {
 
             return;
         }
@@ -1143,11 +1131,14 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         onResult(response, new Bundle());
     }
 
-    private boolean needToStartChooseAccountActivity(Account[] accounts, String callingPackage, int userId) {
+    private boolean needToStartChooseAccountActivity(
+            Account[] accounts, String callingPackage, AccountScope scope) {
         if (accounts.length < 1) return false;
         if (accounts.length > 1) return true;
+        if (scope == null || !AccountScopeResolver.isCurrent(scope)) {
+            return true;
+        }
         Account account = accounts[0];
-        AccountScope scope = captureCallerScope(userId);
         BUserAccounts userAccounts = getUserAccounts(scope);
         int visibility = resolveAccountVisibility(account, callingPackage, userAccounts);
         if (visibility == AccountManager.VISIBILITY_USER_MANAGED_NOT_VISIBLE) return true;
@@ -1174,25 +1165,15 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         }
     }
 
-    public BUserAccounts getUserAccounts(int userId) {
-        synchronized (mUserAccountsMap) {
-            BUserAccounts bUserAccounts = mUserAccountsMap.get(userId);
-            if (bUserAccounts == null) {
-                bUserAccounts = new BUserAccounts();
-                mUserAccountsMap.put(userId, bUserAccounts);
-            }
-            return mUserAccountsMap.get(userId);
+    private boolean isAccountPresentInScope(
+            AccountScope scope, String accountName, String accountType) {
+        if (scope == null || !AccountScopeResolver.isCurrent(scope)) {
+            return false;
         }
-    }
-
-    private boolean isAccountPresentForCaller(String accountName, String accountType, int userId) {
-        AccountScope scope = captureCallerScope(userId);
         BUserAccounts userAccounts = getUserAccounts(scope);
-        if (userAccounts != null) {
-            BAccount account = userAccounts.getAccount(new Account(accountName, accountType));
-            return account != null;
+        synchronized (userAccounts.lock) {
+            return userAccounts.getAccount(new Account(accountName, accountType)) != null;
         }
-        return false;
     }
 
     private boolean removeAccountInternal(BUserAccounts accounts, Account account) {

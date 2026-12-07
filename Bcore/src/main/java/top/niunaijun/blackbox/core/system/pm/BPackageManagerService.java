@@ -522,7 +522,7 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
             if (option == null || TextUtils.isEmpty(file)) {
                 return result.installError("Invalid APK source or install option.");
             }
-            if (userId < 0 && userId != BUserHandle.USER_ALL) {
+            if (!VirtualUserInstallScope.isValidInstallTarget(userId)) {
                 return result.installError("Invalid virtual user ID.");
             }
 
@@ -593,7 +593,7 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
             // USER_ALL is a package-manager system-install selector, not a
             // virtual profile identity. It intentionally bypasses the user
             // registry and retains the legacy global preinstall behavior.
-            if (userId != BUserHandle.USER_ALL) {
+            if (VirtualUserInstallScope.requiresActiveVirtualUser(userId)) {
                 if (!sUserManager.exists(userId)) {
                     BUserInfo admitted = sUserManager.createUser(userId);
                     if (admitted == null) {
@@ -608,7 +608,8 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
             }
 
             synchronized (mInstallLock) {
-                if (userId != BUserHandle.USER_ALL && !sUserManager.exists(userId)) {
+                if (VirtualUserInstallScope.requiresActiveVirtualUser(userId)
+                        && !sUserManager.exists(userId)) {
                     return result.installError(
                             "Virtual user is no longer ACTIVE; package installation was rejected.");
                 }
@@ -704,7 +705,7 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
 
     @Override
     public boolean isInstalled(String packageName, int userId) {
-        if (userId == BUserHandle.USER_ALL) {
+        if (VirtualUserInstallScope.isSystemSelector(userId)) {
             // USER_ALL is the legacy system-preinstall selector, not an
             // ACTIVE virtual-user ID.
             synchronized (mPackages) {

@@ -1662,3 +1662,25 @@ Preservation:
 - No signing, release, upload, deployment or Telegram step ran.
 
 END JOB OWNER LEDGER STORE GREEN CHECKPOINT
+
+
+======================================================================
+43. JOB HOST-SNAPSHOT NULL FAIL-CLOSED REQUIREMENT
+Date: 2026-12-07
+
+Store source review finding:
+- JobOwnerStore.reserveJob currently normalizes null external occupied IDs to
+  an empty set. This can convert an unavailable Scheduler read into an
+  apparently empty namespace and permit an unproven host ID reservation.
+- Before any live integration, null must fail closed; only a successfully
+  retrieved non-null empty pending-job snapshot may represent an empty host
+  namespace.
+
+Governance:
+- C2 plan Addendum 9.R.2 was committed before this source correction.
+- Add JOB-STORE-13 synthetic assertion: null host snapshot rejected with no
+  durable write/state publication, valid non-null empty set accepted.
+- The current milestone remains store-only; no JobScheduler or real Job is
+  queried or modified.
+
+END JOB HOST-SNAPSHOT REQUIREMENT

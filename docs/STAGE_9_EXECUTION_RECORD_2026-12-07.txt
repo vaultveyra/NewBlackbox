@@ -1684,3 +1684,65 @@ Governance:
   queried or modified.
 
 END JOB HOST-SNAPSHOT REQUIREMENT
+
+
+======================================================================
+44. JOB OWNER STORE EXTENDED ACCEPTANCE — LATEST SOURCE PENDING CI
+Date: 2026-12-07
+
+Latest source commit:
+9d5781a7ba7b7bf280af30c45fae43913a3c494b
+
+Source changes after the green store-only checkpoint 537626b...:
+- JobOwnerStore.reserveJob now rejects a null externally occupied host
+  JobScheduler ID snapshot with IOException. Null is no longer treated as an
+  empty namespace. A successfully retrieved empty snapshot remains valid.
+- JobOwnerStoreTest adds:
+  * persisted duplicate host ID corruption fixture;
+  * persisted duplicate logical owner key corruption fixture;
+  * explicit 1025-byte identity bound rejection;
+  * slot lease generation exhaustion rejection;
+  * post-restart monotonic host ID and slot-generation allocation;
+  * null host pending-job snapshot fails before any write, while a non-null
+    empty Set is accepted.
+- The store test source inventory is now 13 @Test methods. This is a source
+  inventory only; no exact executed count is inferred.
+
+CI status:
+- Previous exact store source head 537626b11c16683dd4d44631b4e0a33e2900611e
+  passed run 47899419978 / Job 146910816095, BUILD SUCCESSFUL in 2m27, with
+  both JVM unit-test tasks, configured Debug assemblies, and clean-worktree
+  assertion successful.
+- Run 47899981555 for commit d84ce0c460198f72f20e5b5efcc184deb4ae53ef ended
+  with conclusion startup_failure and no Job was created.
+- Run 47900105394 for commit e61b29075c69e0c4678069993dee2db47cb593e5
+  ended with conclusion startup_failure and no Job was created.
+- These are workflow startup/infrastructure failures before Gradle; they are
+  not source compile errors, JUnit assertion failures or test passes.
+- Subsequent source commits 538464dd83753ef8b50ff90340495b8865fa705c and
+  9d5781a7ba7b7bf280af30c45fae43913a3c494b are on the isolated branch. At the
+  time of this record, no successful exact-head CI result exists for them.
+- Workflow path filter was explicitly amended to list Bcore/src/test/** in
+  addition to Bcore/**; the workflow remains active. A future successful
+  exact-head run is still required.
+
+Verification disposition:
+- Store implementation at 537626b...: CI VERIFIED for the code and tests
+  present on that exact head.
+- Extended duplicate/bounds/null-snapshot tests and fail-closed code after
+  537626b...: PENDING exact-head CI.
+- Do not upgrade JOB-STORE-06, JOB-STORE-12 or JOB-STORE-13 to PASS until the
+  new tests execute and exact-head CI/clean-worktree check succeeds.
+- No JobScheduler integration has been started. BJobManagerService,
+  ProcessManager bpid allocation, proxy callback bootstrap, host JobScheduler
+  schedule/cancel/readback, native host ID namespace enforcement and deletion
+  coordinator remain NOT IMPLEMENTED / NOT VERIFIED.
+
+Preservation:
+- accounts.conf and all real account/session/token/Clone data remain untouched.
+- No real Job was scheduled/cancelled or inspected; no process slot was
+  reassigned.
+- Fork main, upstream main, VeyraVault main and PR #4 remain untouched.
+- No signing, release, upload, deployment or Telegram step ran.
+
+END JOB OWNER STORE EXTENDED ACCEPTANCE PENDING CI

@@ -187,9 +187,7 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
             // The admission lease spans the full in-memory mutation, atomic
             // persistence and rollback/publication window. Deletion closes
             // admission and drains this lease before committing DELETING.
-            return BUserManagerService.get().withActiveUser(
-                    scope.key.virtualUserId,
-                    () -> commitScopeMutationWhileAdmitted(scope, accounts, mutation));
+            return AccountScopeAdmission.runWithSystemLease(scope, () -> commitScopeMutationWhileAdmitted(scope, accounts, mutation));
         } catch (RuntimeException failure) {
             throw failure;
         } catch (Exception failure) {
@@ -918,7 +916,7 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
             throw new IllegalArgumentException("Invalid composite custom-token cache entry");
         }
         try {
-            BUserManagerService.get().withActiveUser(scope.key.virtualUserId, () -> {
+            AccountScopeAdmission.runWithSystemLease(scope, () -> {
                 if (!AccountScopeResolver.isCurrent(scope)
                         || accounts.userId != scope.key.virtualUserId) {
                     throw new SecurityException(
@@ -1700,8 +1698,7 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
             mUpdateLastAuthenticatedTime = updateLastAuthenticatedTime;
 
             try {
-                BUserManagerService.get().withActiveUser(
-                        mScope.key.virtualUserId, () -> {
+                AccountScopeAdmission.runWithSystemLease(mScope, () -> {
                             synchronized (mSessions) {
                                 mSessions.put(toString(), this);
                             }
@@ -1820,8 +1817,7 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
 
         void bind() {
             try {
-                boolean bound = BUserManagerService.get().withActiveUser(
-                        mScope.key.virtualUserId, () -> {
+                boolean bound = AccountScopeAdmission.runWithSystemLease(mScope, () -> {
                             if (!isScopeCurrent()) {
                                 return false;
                             }
@@ -1856,8 +1852,7 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         @Override
         public final void onServiceConnected(ComponentName name, IBinder service) {
             try {
-                BUserManagerService.get().withActiveUser(
-                        mScope.key.virtualUserId, () -> {
+                AccountScopeAdmission.runWithSystemLease(mScope, () -> {
                             if (!isScopeCurrent()) {
                                 throw new SecurityException(
                                         "AccountScope expired before authenticator connection");
@@ -1919,8 +1914,7 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
                 return;
             }
             try {
-                BUserManagerService.get().withActiveUser(
-                        mScope.key.virtualUserId, () -> {
+                AccountScopeAdmission.runWithSystemLease(mScope, () -> {
                             if (!isScopeCurrent()) {
                                 throw new SecurityException(
                                         "AccountScope expired before callback processing");

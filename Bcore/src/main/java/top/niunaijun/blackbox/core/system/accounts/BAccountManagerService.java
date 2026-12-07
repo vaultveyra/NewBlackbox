@@ -1834,8 +1834,11 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
                     Log.d(TAG, "bind attempt failed for " + toDebugString());
                     onError(AccountManager.ERROR_CODE_REMOTE_EXCEPTION, "bind failure");
                 }
-            } catch (Exception rejected) {
+            } catch (SecurityException rejected) {
                 cancelForUserDeletion();
+            } catch (Exception failure) {
+                onError(AccountManager.ERROR_CODE_REMOTE_EXCEPTION,
+                        "authenticator bind failed");
             }
         }
 
@@ -1868,8 +1871,11 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
                             }
                             return null;
                         });
-            } catch (Exception rejected) {
+            } catch (SecurityException rejected) {
                 cancelForUserDeletion();
+            } catch (Exception failure) {
+                onError(AccountManager.ERROR_CODE_REMOTE_EXCEPTION,
+                        "authenticator connection callback failed");
             }
         }
 
@@ -1922,10 +1928,13 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
                             handleResultInScope(result);
                             return null;
                         });
-            } catch (Exception rejected) {
+            } catch (SecurityException rejected) {
                 // A closed/retired profile is being deleted or has lost its
                 // admission; cancellation closes this exact session once.
                 cancelForUserDeletion();
+            } catch (Exception failure) {
+                onError(AccountManager.ERROR_CODE_REMOTE_EXCEPTION,
+                        "authenticator result callback failed");
             }
         }
 

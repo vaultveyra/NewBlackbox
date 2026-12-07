@@ -173,6 +173,28 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         boolean apply(BUserAccounts accounts);
     }
 
+    static boolean invalidatePersistentAuthTokens(BUserAccounts bucket,
+                                                   String accountType,
+                                                   String authToken,
+                                                   List<Account> matchedAccounts) {
+        if (bucket == null || accountType == null || authToken == null) {
+            return false;
+        }
+        boolean removed = false;
+        synchronized (bucket.lock) {
+            for (BAccount entry : bucket.accounts) {
+                if (entry != null && entry.account != null
+                        && accountType.equals(entry.account.type)) {
+                    if (matchedAccounts != null) {
+                        matchedAccounts.add(entry.account);
+                    }
+                    removed |= entry.authTokens.values().remove(authToken);
+                }
+            }
+        }
+        return removed;
+    }
+
     /**
      * Mutate one authenticated composite bucket and persist before success.
      * Failed AtomicFile writes restore the same live bucket object from a deep
@@ -486,28 +508,28 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
             return;
         }
         ArrayList<Account> scopedAccounts = new ArrayList<>();
-        commitScopeMutation(scope, accounts, bucket -> {
-            boolean removed = false;
-            for (BAccount entry : bucket.accounts) {
-                if (accountType.equals(entry.account.type)) {
-                    scopedAccounts.add(entry.account);
-                    removed |= entry.authTokens.values().remove(authToken);
-                }
-            }
-            return removed;
-        });
+        commitScopeMutation(scope, accounts, bucket ->
+                invalidatePersistentAuthTokens(
+                        bucket, accountType, authToken, scopedAccounts));
         // Invalidate custom-token cache entries even where only the transient
         // cache (rather than the persisted authTokens map) contains this token.
         synchronized (mTokenCaches) {
             Iterator<TokenCache> iterator = mTokenCaches.iterator();
             while (iterator.hasNext()) {
                 TokenCache cached = iterator.next();
-                if (cached != null
-                        && scopedAccounts.stream().anyMatch(account ->
-                        cached.matchesTokenInvalidationScope(
+                boolean matches = false;
+                if (cached != null) {
+                    for (Account scopedAccount : scopedAccounts) {
+                        if (cached.matchesTokenInvalidationScope(
                                 scope.key.virtualPackageName,
                                 scope.key.virtualUserId,
-                                account, accountType, authToken))) {
+                                scopedAccount, accountType, authToken)) {
+                            matches = true;
+                            break;
+                        }
+                    }
+                }
+                if (matches) {
                     iterator.remove();
                 }
             }

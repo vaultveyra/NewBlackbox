@@ -1476,3 +1476,26 @@ Acceptance boundary:
   altered.
 
 END JOB OWNER LEDGER STORE GREEN CHECKPOINT
+
+
+----------------------------------------------------------------------
+9.R.2 HOST PENDING-JOB SNAPSHOT IS MANDATORY
+----------------------------------------------------------------------
+
+Additional fail-closed invariant:
+- JobOwnerStore.reserveJob must reject a null host pending-job snapshot.
+  Treating null as an empty occupied-ID set would turn an unavailable or failed
+  Scheduler read into permission to allocate an ID without collision evidence.
+- A valid empty snapshot is represented by a non-null empty Set only after the
+  caller has successfully queried the host JobScheduler.
+- Production integration must obtain the pending-job snapshot successfully
+  immediately before reservation/schedule and recheck exact host ID/service
+  readback after scheduling.
+- If host Scheduler lookup throws, returns null, or is unsupported, the Job
+  operation returns failure and no durable reservation is created.
+
+Required synthetic assertion:
+- JOB-STORE-13: null pending-job snapshot is rejected before any bytes/state are
+  written; a non-null empty set remains a valid empty namespace snapshot.
+
+END MANDATORY HOST JOB SNAPSHOT INVARIANT

@@ -25,6 +25,7 @@ import top.niunaijun.blackbox.core.env.BEnvironment;
 import top.niunaijun.blackbox.core.system.notification.BNotificationManagerService;
 import top.niunaijun.blackbox.core.system.pm.BPackageManagerService;
 import top.niunaijun.blackbox.core.system.user.BUserHandle;
+import top.niunaijun.blackbox.core.system.user.BUserManagerService;
 import top.niunaijun.blackbox.entity.AppConfig;
 import top.niunaijun.blackbox.proxy.ProxyManifest;
 import top.niunaijun.blackbox.utils.FileUtils;
@@ -53,6 +54,11 @@ public class BProcessManagerService implements ISystemService {
         ProcessRecord app;
         int buid = BUserHandle.getUid(userId, BPackageManagerService.get().getAppId(packageName));
         synchronized (mProcessLock) {
+            // The application info may have been resolved immediately before
+            // ACTIVE -> DELETING. Revalidate under the process creation lock.
+            if (!BUserManagerService.get().exists(userId)) {
+                return null;
+            }
             Map<String, ProcessRecord> bProcess = mProcessMap.get(buid);
 
             if (bProcess == null) {
@@ -281,42 +287,44 @@ public class BProcessManagerService implements ISystemService {
         }
         final List<ProcessRecord> stopped = new ArrayList<>();
         synchronized (mProcessLock) {
+            // Retain records in mProcessMap until their host PIDs and Binder
+            // endpoints are confirmed dead. A timeout therefore remains
+            // retryable with the same process identity.
+            synchronized (mProcessMap) {
+                for (Map<String, ProcessRecord> processes : mProcessMap.values()) {
+                    if (processes == null) {
+                        continue;
+                    }
+                    for (ProcessRecord record : processes.values()) {
+                        if (record != null && record.userId == userId
+                                && !stopped.contains(record)) {
+                            stopped.add(record);
+                        }
+                    }
+                }
+            }
             synchronized (mPidsSelfLocked) {
                 for (ProcessRecord record : mPidsSelfLocked) {
-                    if (record != null && record.userId == userId) {
+                    if (record != null && record.userId == userId
+                            && !stopped.contains(record)) {
                         stopped.add(record);
                     }
                 }
+                // Remove caller admission before asking the host to terminate
+                // the processes. The ProcessMap remains available for retries.
                 mPidsSelfLocked.removeAll(stopped);
-            }
-            synchronized (mProcessMap) {
-                List<Integer> emptyKeys = new ArrayList<>();
-                for (Map.Entry<Integer, Map<String, ProcessRecord>> entry
-                        : mProcessMap.entrySet()) {
-                    Map<String, ProcessRecord> processes = entry.getValue();
-                    if (processes == null) {
-                        emptyKeys.add(entry.getKey());
-                        continue;
-                    }
-                    processes.values().removeIf(record ->
-                            record != null && record.userId == userId);
-                    if (processes.isEmpty()) {
-                        emptyKeys.add(entry.getKey());
-                    }
-                }
-                for (Integer key : emptyKeys) {
-                    mProcessMap.remove(key);
-                }
             }
         }
 
         for (ProcessRecord record : stopped) {
+            if (record.pid <= 0) {
+                return false;
+            }
             record.kill();
         }
 
         long deadline = System.currentTimeMillis() + timeoutMillis;
         while (true) {
-            boolean anyRunning = false;
             ActivityManager manager = (ActivityManager) BlackBoxCore.getContext()
                     .getSystemService(Context.ACTIVITY_SERVICE);
             if (manager == null) {
@@ -327,21 +335,79 @@ public class BProcessManagerService implements ISystemService {
             if (running == null) {
                 return false;
             }
-            for (ProcessRecord record : stopped) {
-                if (record.pid <= 0) {
-                    return false;
+
+            // After a service restart, a surviving proxy process may no longer
+            // have a ProcessRecord. Unknown proxy PIDs fail closed rather than
+            // being assumed to belong to a sibling or to have exited.
+            Set<Integer> trackedPids = new HashSet<>();
+            synchronized (mProcessMap) {
+                for (Map<String, ProcessRecord> processes : mProcessMap.values()) {
+                    if (processes == null) {
+                        continue;
+                    }
+                    for (ProcessRecord record : processes.values()) {
+                        if (record != null && record.pid > 0) {
+                            trackedPids.add(record.pid);
+                        }
+                    }
                 }
-                for (ActivityManager.RunningAppProcessInfo process : running) {
-                    if (process != null && process.pid == record.pid) {
-                        anyRunning = true;
+            }
+            synchronized (mPidsSelfLocked) {
+                for (ProcessRecord record : mPidsSelfLocked) {
+                    if (record != null && record.pid > 0) {
+                        trackedPids.add(record.pid);
+                    }
+                }
+            }
+
+            boolean anyRunning = false;
+            for (ActivityManager.RunningAppProcessInfo process : running) {
+                if (process == null || process.pid <= 0) {
+                    continue;
+                }
+                boolean isProxyProcess = false;
+                for (int bpid = 0; bpid < ProxyManifest.FREE_COUNT; bpid++) {
+                    if (ProxyManifest.getProcessName(bpid).equals(process.processName)) {
+                        isProxyProcess = true;
                         break;
                     }
                 }
-                if (anyRunning) {
+                if (isProxyProcess && !trackedPids.contains(process.pid)) {
+                    return false;
+                }
+            }
+
+            for (ProcessRecord record : stopped) {
+                boolean binderAlive = record.bActivityThread != null
+                        && record.bActivityThread.asBinder() != null
+                        && record.bActivityThread.asBinder().isBinderAlive();
+                boolean pidAlive = false;
+                for (ActivityManager.RunningAppProcessInfo process : running) {
+                    if (process != null && process.pid == record.pid) {
+                        pidAlive = true;
+                        break;
+                    }
+                }
+                if (binderAlive || pidAlive) {
+                    anyRunning = true;
                     break;
                 }
             }
             if (!anyRunning) {
+                synchronized (mProcessLock) {
+                    synchronized (mProcessMap) {
+                        for (ProcessRecord record : stopped) {
+                            Map<String, ProcessRecord> processes =
+                                    mProcessMap.get(record.buid);
+                            if (processes != null) {
+                                processes.remove(record.processName, record);
+                                if (processes.isEmpty()) {
+                                    mProcessMap.remove(record.buid);
+                                }
+                            }
+                        }
+                    }
+                }
                 return true;
             }
             if (System.currentTimeMillis() >= deadline) {

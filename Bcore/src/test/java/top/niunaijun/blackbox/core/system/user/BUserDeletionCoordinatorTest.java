@@ -85,6 +85,42 @@ public class BUserDeletionCoordinatorTest {
     }
 
     @Test
+    public void restartAfterVerifiedStageOnlyRepeatsReadbackAndTombstone() throws Exception {
+        FakeJournal journal = new FakeJournal();
+        journal.deleting = true;
+        journal.operationId = 77L;
+        journal.completedStage = BUserDeletionResult.STAGE_VERIFIED;
+        FakeStages stages = new FakeStages();
+
+        BUserDeletionResult result = coordinator(journal, stages).deleteUser(11);
+
+        assertEquals(BUserDeletionResult.STATUS_SUCCESS, result.statusCode);
+        assertEquals(77L, result.operationId);
+        assertTrue(stages.executed.isEmpty());
+        assertTrue(journal.deleted);
+    }
+
+    @Test
+    public void failedReplayVerificationAfterVerifiedNeverRegressesJournal() throws Exception {
+        FakeJournal journal = new FakeJournal();
+        journal.deleting = true;
+        journal.operationId = 78L;
+        journal.completedStage = BUserDeletionResult.STAGE_VERIFIED;
+        FakeStages stages = new FakeStages();
+        stages.verify = false;
+
+        try {
+            coordinator(journal, stages).deleteUser(12);
+            fail("A previously VERIFIED operation must not become retryable success");
+        } catch (IOException expected) {
+            assertFalse(journal.deleted);
+            assertTrue(journal.deleting);
+            assertFalse(journal.retryable);
+            assertEquals(BUserDeletionResult.STAGE_VERIFIED, journal.completedStage);
+        }
+    }
+
+    @Test
     public void alreadyDeletedIsIdempotentAndDoesNotRunStages() throws Exception {
         FakeJournal journal = new FakeJournal();
         journal.deleted = true;

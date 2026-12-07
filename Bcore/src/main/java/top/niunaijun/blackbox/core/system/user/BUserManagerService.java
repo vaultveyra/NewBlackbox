@@ -46,6 +46,7 @@ public class BUserManagerService extends IBUserManagerService.Stub implements IS
     public void systemReady() {
         mRegistryReady = false;
         mRegistry = null;
+        mDeletionCoordinator = null;
         if (!scanUserL()) {
             Log.e(TAG, "Registry migration stopped: legacy user.conf is unreadable");
             return;

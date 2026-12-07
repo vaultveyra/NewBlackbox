@@ -64,7 +64,7 @@ public final class BUserDeletionCoordinator {
         }
         if (operation.operationId <= 0L
                 || operation.completedStage < BUserDeletionResult.STAGE_IDENTITY_RESERVED
-                || operation.completedStage >= BUserDeletionResult.STAGE_VERIFIED) {
+                || operation.completedStage > BUserDeletionResult.STAGE_VERIFIED) {
             throw new IOException("Deletion journal contains invalid operation progress");
         }
 
@@ -95,11 +95,22 @@ public final class BUserDeletionCoordinator {
             verified = false;
         }
         if (!verified) {
+            // After VERIFIED is durable, the only recovery action is to repeat
+            // readback and the final tombstone. The journal cannot safely
+            // regress an already-verified operation to a prior stage.
+            if (completedStage >= BUserDeletionResult.STAGE_VERIFIED) {
+                throw new IOException(
+                        "Previously VERIFIED deletion failed independent replay verification");
+            }
             return retryable(userId, operation.operationId, completedStage,
                     "POSTCONDITION_VERIFY_FAILED", "POSTCONDITION_VERIFICATION");
         }
 
-        if (!mJournal.updateProgress(userId, operation.operationId,
+        // A crash between the VERIFIED journal write and the DELETED tombstone
+        // is recovered by repeating verification and committing only the
+        // terminal tombstone; destructive stages are not replayed.
+        if (completedStage < BUserDeletionResult.STAGE_VERIFIED
+                && !mJournal.updateProgress(userId, operation.operationId,
                 BUserDeletionResult.STAGE_VERIFIED)) {
             throw new IOException("Could not persist VERIFIED deletion progress");
         }

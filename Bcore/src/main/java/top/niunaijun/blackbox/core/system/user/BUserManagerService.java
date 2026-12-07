@@ -12,6 +12,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -189,19 +190,33 @@ public class BUserManagerService extends IBUserManagerService.Stub implements IS
      */
     @Override
     public void deleteUser(int userId) throws RemoteException {
-        if (!isRegistryReady() || userId < 0) {
+        if (!isRegistryReady() || userId < 0 || !exists(userId)) {
             return;
         }
         synchronized (mUserOperationLock) {
-            synchronized (mUserLock) {
-                synchronized (mUsers) {
-                    BPackageManagerService.get().deleteUser(userId);
-                    mUsers.remove(userId);
-                    saveUserInfoLocked();
-                    FileUtils.deleteDir(BEnvironment.getUserDir(userId));
-                    FileUtils.deleteDir(BEnvironment.getExternalUserDir(userId));
+            // Keep the legacy call order, but never hold mUserLock/mUsers while
+            // invoking package-manager Binder/service work or touching disk.
+            BPackageManagerService.get().deleteUser(userId);
+
+            ArrayList<BUserInfo> remaining = new ArrayList<>();
+            for (BUserInfo info : snapshotUsers()) {
+                if (info.id != userId) {
+                    remaining.add(info);
                 }
             }
+            if (!saveUserInfoSnapshot(remaining)) {
+                Log.e(TAG, "Legacy deletion is partial: user.conf commit failed for " + userId);
+                return;
+            }
+
+            synchronized (mUserLock) {
+                mUsers.remove(userId);
+            }
+            FileUtils.deleteDir(BEnvironment.getUserDir(userId));
+            FileUtils.deleteDir(BEnvironment.getExternalUserDir(userId));
+            // The registry high-water mark is deliberately retained. The
+            // legacy void deletion path does not mark lifecycle DELETED:
+            // Stage C2 must verify all Stage 9.44 postconditions first.
         }
     }
 

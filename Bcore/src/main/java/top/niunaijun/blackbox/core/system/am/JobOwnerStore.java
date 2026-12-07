@@ -485,6 +485,7 @@ public final class JobOwnerStore {
         }
         Set<Owner> owners = new HashSet<>();
         Map<Integer, SlotLease> slots = new HashMap<>();
+        Map<ProcessOwnerKey, SlotLease> processOwners = new HashMap<>();
         long maxGeneration = 0L;
         for (Map.Entry<Integer, JobEntry> mapEntry : state.entries.entrySet()) {
             JobEntry entry = mapEntry.getValue();
@@ -504,10 +505,19 @@ public final class JobOwnerStore {
             SlotLease lease = slots.get(entry.proxyBpid);
             if (lease == null) {
                 slots.put(entry.proxyBpid, new SlotLease(
-                        entry.owner, entry.slotLeaseGeneration));
+                        entry.owner, entry.proxyBpid, entry.slotLeaseGeneration));
             } else if (!lease.owner.sameProcessOwner(entry.owner)
                     || lease.generation != entry.slotLeaseGeneration) {
                 throw new IOException("Conflicting owners share a proxy process slot");
+            }
+            ProcessOwnerKey processOwnerKey = new ProcessOwnerKey(entry.owner);
+            SlotLease processLease = processOwners.get(processOwnerKey);
+            if (processLease == null) {
+                processOwners.put(processOwnerKey, new SlotLease(
+                        entry.owner, entry.proxyBpid, entry.slotLeaseGeneration));
+            } else if (processLease.proxyBpid != entry.proxyBpid
+                    || processLease.generation != entry.slotLeaseGeneration) {
+                throw new IOException("One virtual process has conflicting proxy slot leases");
             }
             maxGeneration = Math.max(maxGeneration, entry.slotLeaseGeneration);
         }
@@ -703,11 +713,43 @@ public final class JobOwnerStore {
 
     private static final class SlotLease {
         final Owner owner;
+        final int proxyBpid;
         final long generation;
 
-        SlotLease(Owner owner, long generation) {
+        SlotLease(Owner owner, int proxyBpid, long generation) {
             this.owner = owner;
+            this.proxyBpid = proxyBpid;
             this.generation = generation;
+        }
+    }
+
+    private static final class ProcessOwnerKey {
+        final int userId;
+        final String packageName;
+        final String processName;
+
+        ProcessOwnerKey(Owner owner) {
+            userId = owner.virtualUserId;
+            packageName = owner.virtualPackageName;
+            processName = owner.processName;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            if (this == other) return true;
+            if (!(other instanceof ProcessOwnerKey)) return false;
+            ProcessOwnerKey key = (ProcessOwnerKey) other;
+            return userId == key.userId
+                    && packageName.equals(key.packageName)
+                    && processName.equals(key.processName);
+        }
+
+        @Override
+        public int hashCode() {
+            int result = userId;
+            result = 31 * result + packageName.hashCode();
+            result = 31 * result + processName.hashCode();
+            return result;
         }
     }
 

@@ -1909,6 +1909,41 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
     }
 
 
+    private void validateTargetPackage(AccountScope scope, String targetPackage) {
+        if (scope == null || TextUtils.isEmpty(targetPackage)) {
+            throw new SecurityException("Target package is empty");
+        }
+        // These two package-name pseudo entries are part of AccountManager's
+        // legacy visibility contract and do not denote installed packages.
+        if (AccountManager.PACKAGE_NAME_KEY_LEGACY_VISIBLE.equals(targetPackage)
+                || AccountManager.PACKAGE_NAME_KEY_LEGACY_NOT_VISIBLE.equals(targetPackage)) {
+            return;
+        }
+        if (!AccountScopeResolver.isCurrent(scope)
+                || !mPms.isInstalled(targetPackage, scope.key.virtualUserId)) {
+            throw new SecurityException(
+                    "Target package is not installed in the caller's active virtual profile");
+        }
+    }
+
+    private void saveAuthTokenToDatabase(AccountScope scope, BUserAccounts accounts,
+                                         Account account, String authTokenType,
+                                         String authToken) {
+        if (scope == null || accounts == null || account == null
+                || TextUtils.isEmpty(authTokenType)) {
+            throw new IllegalArgumentException("AccountScope, account and token type are required");
+        }
+        commitScopeMutation(scope, accounts, bucket -> {
+            BAccount entry = bucket.getAccount(account);
+            if (entry == null) {
+                throw new IllegalArgumentException(
+                        "Authenticator returned a token for an unknown scoped account");
+            }
+            entry.authTokens.put(authTokenType, authToken);
+            return true;
+        });
+    }
+
     private boolean updateLastAuthenticatedTime(AccountScope scope,
                                                  BUserAccounts userAccounts, Account account) {
         if (scope == null || userAccounts == null || account == null) {

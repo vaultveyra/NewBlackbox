@@ -490,7 +490,6 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
     }
 
     @Override
-    @Override
     public void copyAccountToUser(IAccountManagerResponse response, Account account,
                                   int userFrom, int userTo) throws RemoteException {
         throw new SecurityException(

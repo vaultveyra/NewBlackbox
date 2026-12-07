@@ -65,6 +65,7 @@ import top.niunaijun.blackbox.core.system.ProcessRecord;
 import top.niunaijun.blackbox.core.system.pm.BPackageManagerService;
 import top.niunaijun.blackbox.core.system.pm.PackageMonitor;
 import top.niunaijun.blackbox.core.system.user.BUserHandle;
+import top.niunaijun.blackbox.core.system.user.BUserManagerService;
 import top.niunaijun.blackbox.utils.ArrayUtils;
 import top.niunaijun.blackbox.utils.CloseUtils;
 import top.niunaijun.blackbox.utils.FileUtils;
@@ -182,6 +183,23 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         if (scope == null || accounts == null || mutation == null) {
             throw new IllegalArgumentException("AccountScope, bucket and mutation are required");
         }
+        try {
+            // The admission lease spans the full in-memory mutation, atomic
+            // persistence and rollback/publication window. Deletion closes
+            // admission and drains this lease before committing DELETING.
+            return BUserManagerService.get().withActiveUser(
+                    scope.key.virtualUserId,
+                    () -> commitScopeMutationWhileAdmitted(scope, accounts, mutation));
+        } catch (RuntimeException failure) {
+            throw failure;
+        } catch (Exception failure) {
+            throw new IllegalStateException(
+                    "Could not complete admitted composite AccountManager mutation", failure);
+        }
+    }
+
+    private boolean commitScopeMutationWhileAdmitted(
+            AccountScope scope, BUserAccounts accounts, AccountMutation mutation) {
         synchronized (mCompositeTransactionLock) {
             if (!mCompositeStoreReady || mCompositeAccountStore == null
                     || !AccountScopeResolver.isCurrent(scope)) {
@@ -485,12 +503,11 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
             while (iterator.hasNext()) {
                 TokenCache cached = iterator.next();
                 if (cached != null
-                        && cached.userId == scope.key.virtualUserId
-                        && scope.key.virtualPackageName.equals(cached.packageName)
-                        && cached.account != null
-                        && accountType.equals(cached.account.type)
-                        && scopedAccounts.contains(cached.account)
-                        && authToken.equals(cached.authToken)) {
+                        && scopedAccounts.stream().anyMatch(account ->
+                        cached.matchesTokenInvalidationScope(
+                                scope.key.virtualPackageName,
+                                scope.key.virtualUserId,
+                                account, accountType, authToken))) {
                     iterator.remove();
                 }
             }
@@ -1065,6 +1082,129 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
                 "unregisterAccountListener is fail-closed and unsupported");
     }
 
+    /**
+     * Purges all AccountManager-owned composite state for one DELETING virtual
+     * user. Legacy numeric-only accounts.conf is deliberately not opened.
+     */
+    public boolean removeUserForDeletion(int userId, long timeoutMillis) {
+        if (userId < 0 || timeoutMillis <= 0L
+                || !mCompositeStoreReady || mCompositeAccountStore == null
+                || !BUserManagerService.get().isDeletionInProgress(userId)) {
+            return false;
+        }
+
+        List<Session> targetSessions = new ArrayList<>();
+        synchronized (mSessions) {
+            for (Session session : mSessions.values()) {
+                if (session != null && session.mScope != null
+                        && session.mScope.key.virtualUserId == userId) {
+                    targetSessions.add(session);
+                }
+            }
+        }
+
+        // Session close/unbind/response delivery must not run while holding
+        // mSessions, mCompositeTransactionLock or account-map locks.
+        for (Session session : targetSessions) {
+            try {
+                session.cancelForUserDeletion();
+            } catch (RuntimeException failure) {
+                Slog.e(TAG, "Could not cancel target-user AccountManager Session", failure);
+                return false;
+            }
+        }
+        if (!awaitSessionsClosedForUser(userId, timeoutMillis)) {
+            return false;
+        }
+
+        synchronized (mCompositeTransactionLock) {
+            try {
+                // removeUser() performs one atomic candidate commit and
+                // independently reloads/decodes the committed bytes.
+                mCompositeAccountStore.removeUser(userId);
+                Map<AccountScopeKey, BUserAccounts> persisted =
+                        mCompositeAccountStore.loadAll();
+                for (AccountScopeKey key : persisted.keySet()) {
+                    if (key.virtualUserId == userId) {
+                        return false;
+                    }
+                }
+
+                // Only publish the in-memory purge after durable readback.
+                synchronized (mScopedAccountsLock) {
+                    Iterator<Map.Entry<AccountScopeKey, BUserAccounts>> entries =
+                            mScopedUserAccountsMap.entrySet().iterator();
+                    while (entries.hasNext()) {
+                        Map.Entry<AccountScopeKey, BUserAccounts> entry = entries.next();
+                        if (entry.getKey().virtualUserId == userId) {
+                            entries.remove();
+                        }
+                    }
+                }
+                synchronized (mTokenCaches) {
+                    Iterator<TokenCache> caches = mTokenCaches.iterator();
+                    while (caches.hasNext()) {
+                        TokenCache cache = caches.next();
+                        if (cache != null && cache.belongsToVirtualUser(userId)) {
+                            caches.remove();
+                        }
+                    }
+                }
+            } catch (IOException | RuntimeException failure) {
+                Slog.e(TAG, "Composite AccountManager user purge failed closed", failure);
+                return false;
+            }
+        }
+
+        synchronized (mScopedAccountsLock) {
+            for (AccountScopeKey key : mScopedUserAccountsMap.keySet()) {
+                if (key.virtualUserId == userId) {
+                    return false;
+                }
+            }
+        }
+        synchronized (mTokenCaches) {
+            for (TokenCache cache : mTokenCaches) {
+                if (cache != null && cache.belongsToVirtualUser(userId)) {
+                    return false;
+                }
+            }
+        }
+        return !hasSessionsForUser(userId);
+    }
+
+    private boolean awaitSessionsClosedForUser(int userId, long timeoutMillis) {
+        long deadline = System.nanoTime()
+                + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
+        while (hasSessionsForUser(userId)) {
+            long remaining = deadline - System.nanoTime();
+            if (remaining <= 0L) {
+                return false;
+            }
+            try {
+                Thread.sleep(Math.min(10L,
+                        Math.max(1L, java.util.concurrent.TimeUnit.NANOSECONDS
+                                .toMillis(remaining))));
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private boolean hasSessionsForUser(int userId) {
+        synchronized (mSessions) {
+            for (Session session : mSessions.values()) {
+                if (session != null && session.mScope != null
+                        && session.mScope.key.virtualUserId == userId) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     private boolean addAccountInternal(AccountScope scope, BUserAccounts accounts,
                                        Account account, String password, Bundle extras,
                                        Map<String, Integer> packageToVisibility) {
@@ -1555,21 +1695,50 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
             mAuthDetailsRequired = authDetailsRequired;
             mUpdateLastAuthenticatedTime = updateLastAuthenticatedTime;
 
-            synchronized (mSessions) {
-                mSessions.put(toString(), this);
-            }
-            if (response != null) {
-                try {
-                    response.asBinder().linkToDeath(this, 0);
-                } catch (RemoteException e) {
-                    mResponse = null;
-                    binderDied();
-                }
+            try {
+                BUserManagerService.get().withActiveUser(
+                        mScope.key.virtualUserId, () -> {
+                            synchronized (mSessions) {
+                                mSessions.put(toString(), this);
+                            }
+                            if (response != null) {
+                                try {
+                                    response.asBinder().linkToDeath(this, 0);
+                                } catch (RemoteException e) {
+                                    mResponse = null;
+                                    binderDied();
+                                }
+                            }
+                            return null;
+                        });
+            } catch (RuntimeException failure) {
+                close();
+                throw failure;
+            } catch (Exception failure) {
+                close();
+                throw new IllegalStateException(
+                        "Could not register AccountManager Session under admission", failure);
             }
         }
 
         protected boolean isScopeCurrent() {
             return AccountScopeResolver.isCurrent(mScope);
+        }
+
+        void cancelForUserDeletion() {
+            IAccountManagerResponse response = null;
+            if (mTerminal.compareAndSet(false, true)) {
+                response = mResponse;
+            }
+            close();
+            if (response != null) {
+                try {
+                    response.onError(AccountManager.ERROR_CODE_REMOTE_EXCEPTION,
+                            "virtual user deletion cancelled this AccountManager Session");
+                } catch (RemoteException ignored) {
+                    // The client may already be gone; session resources are closed.
+                }
+            }
         }
 
         IAccountManagerResponse getResponseAndClose() {

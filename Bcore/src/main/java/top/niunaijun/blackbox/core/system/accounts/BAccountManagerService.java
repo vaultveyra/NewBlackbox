@@ -423,30 +423,37 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
     public void invalidateAuthToken(String accountType, String authToken, int userId) throws RemoteException {
         AccountScope scope = captureCallerScope(userId);
         BUserAccounts accounts = getUserAccounts(scope);
-        synchronized (accounts.lock) {
-            boolean changed = false;
-            for (BAccount account : accounts.accounts) {
-                if (account.account.type.equals(accountType)) {
-                    account.authTokens.values().remove(authToken);
-                    changed = true;
+        ArrayList<Account> scopedAccounts = new ArrayList<>();
+        boolean changed = false;
+
+        synchronized (mCompositeTransactionLock) {
+            synchronized (accounts.lock) {
+                for (BAccount storedAccount : accounts.accounts) {
+                    if (storedAccount.account.type.equals(accountType)) {
+                        scopedAccounts.add(storedAccount.account);
+                        // Auth tokens are secrets; accountUserData is unrelated
+                        // user metadata and must never be touched here.
+                        if (storedAccount.authTokens.values().remove(authToken)) {
+                            changed = true;
+                        }
+                    }
+                }
+                if (changed) {
+                    saveAllAccounts();
                 }
             }
-            if (changed) {
-                saveAllAccounts();
-            }
-        }
 
-        synchronized (mTokenCaches) {
-            Iterator<TokenCache> iterator = mTokenCaches.iterator();
-            while (iterator.hasNext()) {
-                TokenCache next = iterator.next();
-                if (next != null
-                        && scope.key.virtualPackageName.equals(next.packageName)
-                        && next.userId == scope.key.virtualUserId
-                        && next.account != null
-                        && next.account.type.equals(accountType)
-                        && Objects.equals(next.authToken, authToken)) {
-                    iterator.remove();
+            synchronized (mTokenCaches) {
+                Iterator<TokenCache> iterator = mTokenCaches.iterator();
+                while (iterator.hasNext()) {
+                    TokenCache cached = iterator.next();
+                    if (cached.userId == scope.key.virtualUserId
+                            && scope.key.virtualPackageName.equals(cached.packageName)
+                            && accountType.equals(cached.account.type)
+                            && scopedAccounts.contains(cached.account)
+                            && authToken.equals(cached.authToken)) {
+                        iterator.remove();
+                    }
                 }
             }
         }

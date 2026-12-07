@@ -267,3 +267,104 @@ C1 may begin only on this same isolated branch, after updating the C1 execution 
 - Branch remains based on Fork main 89b59836c66f173756a4ae258cf379a957649820, behind=0.
 - Upstream, Fork main, VeyraVault main and PR #4 remain untouched.
 - PR #4 remains OPEN / DRAFT / UNMERGED.
+
+15. C1 IMPLEMENTATION / BUILD VERIFICATION CHECKPOINT (2026-12-07)
+Exact tested source head:
+- Commit: 82f00d97fe82500d6d7001b93368997db56ed0e7
+- Workflow run: 47792027717
+- Job: isolated-debug-build-and-unit-tests
+- Job conclusion: SUCCESS.
+- Gradle: BUILD SUCCESSFUL in 3m 44s; 130 actionable tasks executed.
+- Git worktree cleanliness check: SUCCESS.
+- Workflow has no signing, artifact upload, Telegram, release or deploy step.
+
+Verified tasks:
+- :Bcore:testDebugUnitTest — PASS.
+- :app:testDebugUnitTest — PASS.
+- :Bcore:assembleDebug — PASS.
+- :app:assembleDebug — PASS.
+- :app:assembleDebugAndroidTest — PASS (compile/package only; no emulator run).
+- :black-reflection:assemble — PASS.
+- :compiler:assemble — PASS.
+
+Authored test method counts on the tested head:
+- UserRegistryStoreTest: 14 methods.
+- ParcelableContractRobolectricTest: 5 methods.
+- VirtualUserInstallScopeTest: 3 methods.
+- ProfilePageIdentityTest: 4 methods.
+- Total Bcore + app JVM synthetic tests: 26 methods; both Gradle unit-test tasks succeeded.
+- RegistryParcelableInstrumentationTest: 4 instrumentation methods compiled into the APK, not run on a device.
+
+C1 source changes on the tested head:
+- Added AIDL createUserWithNextId(), BUserManager wrapper and BlackBoxCore API.
+- Explicit ID admission now rejects all negative IDs; ACTIVE rows are idempotent and reserved/retired/unknown-low IDs fail closed.
+- Allocator reserves a monotonic ID durably, writes user.conf through AtomicFile outside mUserLock/mUsers, then promotes PROVISIONING -> ACTIVE and publishes the map entry.
+- Binder DeadObjectException during allocation is not retried, to avoid consuming a second ID when the original reply may have been lost.
+- APK archive/parser/host-package/ABI checks happen before user admission and before mInstallLock.
+- USER_ALL is preserved as the system-preinstall selector, bypasses virtual-user admission and is never registered as a virtual profile. Legacy user.conf USER_ALL (-1) rows are retained but are not exposed as active profiles.
+- ViewPager page IDs are canonical user IDs; the create-profile placeholder uses UI-only -2 and is guarded from runtime profile APIs.
+- Pager stable IDs derive from canonical user IDs, not page positions.
+- APK picker/Activity result routes by userId; missing/negative ListActivity identity is rejected.
+- AppsRepository automatic recursive scanUser/deleteUser behavior was removed from normal install/uninstall flow.
+
+C1 status:
+- C1 source implementation: ADDED.
+- C1 JVM unit/build validation: VERIFIED at exact head 82f00d97fe82500d6d7001b93368997db56ed0e7.
+- C1 end-to-end Binder/service/installer runtime proof: NOT RUN.
+- APK import result on API 27/current emulator: NOT RUN.
+- Physical Huawei device test: NOT RUN.
+- C1 overall acceptance: IN PROGRESS / NOT FULLY VERIFIED. In particular, direct synthetic service tests for user.conf write failure, Binder allocator response loss, installer preflight ordering and USER_ALL package state are still required.
+- The legacy void deleteUser(int) implementation remains a C2-owned unsafe compatibility path; normal app flow no longer invokes recursive auto-delete. Do not mark Stage 9.44 deletion complete.
+
+16. STAGE 9.10 PHASE A — SOURCE/CALLSITE INVENTORY CHECKPOINT
+Exact baseline blobs remain:
+- IBAccountManagerService.aidl f2f577ac173965afb822cbe622d56606e13f4f5d.
+- BAccountManagerService.java ed08606ac8405f2a4ae3f6c842c4fe17bf88bafb.
+- BProcessManagerService.java b699bcbaf356b2ac45b4d4368a52e3cc2bb0b51c.
+- ProcessRecord.java 4b5bbd271a3977525ac89e894cf9201e3e095300.
+- TokenCache.java 5ff0792333c003113b8f6ca7f860c3df73a6c906.
+- BUserAccounts.java b83288c7f8e67ec258b83710d82a905b8e4c6983.
+
+Bounded callsite inventory in BAccountManagerService:
+- 34 active AIDL declarations / 34 Java implementations / zero missing methods.
+- 31 occurrences of getUserAccounts(int), including the lazy accessor and one helper; every path must be routed through trusted AccountScope or an explicitly internal scope.
+- 7 direct new Session(...) construction sites, 2 GetAccountsByTypeAndFeatureSession sites and 1 RemoveAccountSession site. All must retain the exact Binder-entry scope and process incarnation through callback completion.
+- 13 references to mUserAccountsMap; these include legacy accounts.conf load/save, package-monitor invalidation, lookup and account materialization. The storage replacement must explicitly prevent legacy numeric rows from being imported into the new composite map.
+- 8 saveAllAccounts occurrences, including the method definition. Replace persistent writes with result-bearing composite-store writes; never write accounts.conf.
+- 9 mTokenCaches references, including declaration, invalidation, password eviction, insert and lookup. All predicates must include trusted package + virtualUserId + account + token type/value as applicable.
+- updateCredentials() currently calls clearCallingIdentity() before getUserAccounts(userId). C1/Stage9.10 implementation must capture AccountScope before clearing identity, then carry that original scope across Session and restore calling identity in finally.
+- Session.onResult() currently calls isAccountPresentForCaller(), which re-resolves user accounts. Callback code must instead use the Session's immutable captured scope / exact BUserAccounts reference and reject stale process generations.
+- copyAccountToUser remains the sole proposed EXPLICIT_CROSS_USER_INTERNAL operation. It must not be callable by an ordinary virtual Clone and must not infer a package owner from legacy numeric buckets.
+- The six unsupported methods remain fail-closed; they must not touch store/cache/session state or fabricate success.
+
+ProcessManager synchronization findings:
+- startProcessLocked, onProcessDie, killPackageAsUser and killAllByPackageName mutate mPidsSelfLocked under mProcessLock; findProcessByPid reads under mPidsSelfLocked; killAllByPackageName takes both.
+- mProcessMap has additional separate locking paths in startProcessLocked/findProcessRecord/getPackageProcessAsUser.
+- ProcessRecord exposes mutable pid/uid/buid/bpid/callingBUid/userId; pid is set after initialization.
+- A trusted snapshot must copy PID/host UID/package/virtual user/process name/app ID/process-incarnation token under one common PID-registry lock, verify caller UID and exact PID, and never leak a mutable ProcessRecord as the authorization result.
+- Unknown/stale/duplicate PID or UID mismatch must fail closed; no userId=0 fallback.
+- The lock-order proof must explicitly avoid holding the PID snapshot lock while acquiring mProcessLock, PM/package locks or waiting on Binder callbacks. All add/remove/rollback/death/PID assignment paths must use the exact same PID-registry lock contract.
+
+Legacy/account-store freeze:
+- New durable key is exactly (virtualPackageName, virtualUserId); process-incarnation token is in-memory callback authorization only and is not part of the durable key.
+- New state goes into a separate versioned AtomicFile-backed account-scopes store.
+- accounts.conf must remain byte-for-byte unchanged: no load into new scopes, copy, re-key, owner inference, fallback, dual-write or delete.
+- BUserAccounts/BAccount legacy Parcelable field order remains unchanged; the composite package/user key is stored outside those parcelable records.
+- Missing/corrupt/unknown composite store fails closed; never falls back to numeric-only legacy data.
+- New store operations return truthful commit success/failure; failed writes are not reported as successful account/token mutation.
+
+Phase A status:
+- AIDL, method/body and internal callsite inventory: READ / BOUNDED.
+- Proposed 27 caller-scoped / 1 internal cross-user / 6 unsupported policy classes: MATCHED TO REV6 MATRIX; still require implementation-time source assertions.
+- Composite file schema, process snapshot and PID lock policy: DESIGNED HERE; require separate implementation commits and synthetic tests.
+- Phase A contract freeze: IN PROGRESS until the dedicated implementation-freeze addendum is committed and the deterministic PID-registry/test strategy is finalized.
+- AccountManager source changes: NOT STARTED.
+- Stage 9.10 tests: 0 / 37 executed.
+- No live accounts, passwords, userData, visibility, authTokens, TokenCache entries or Sessions were accessed.
+- Stage 9.44 coordinator: NOT STARTED; T1-T100 0 executed.
+
+17. REPOSITORY SAFETY CHECK
+- Current isolated branch remains based on Fork main 89b59836c66f173756a4ae258cf379a957649820; compare behind=0.
+- Current comparison before this documentation append: 72 commits ahead, 0 behind. These are isolated branch commits only.
+- PR #4 remains OPEN / DRAFT / UNMERGED at head deaa915b252468e37f8cd5461fae85d29f48bbd7.
+- Fork main, upstream, VeyraVault main and PR #4 remain untouched.

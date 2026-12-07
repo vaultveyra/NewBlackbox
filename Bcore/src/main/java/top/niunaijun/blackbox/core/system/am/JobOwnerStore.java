@@ -83,9 +83,10 @@ public final class JobOwnerStore {
             throws IOException {
         validateOwner(owner);
         validateBpid(proxyBpid);
-        Set<Integer> external = externallyOccupiedHostIds == null
-                ? Collections.<Integer>emptySet()
-                : new HashSet<>(externallyOccupiedHostIds);
+        if (externallyOccupiedHostIds == null) {
+            throw new IOException("Host pending-job ID snapshot is required");
+        }
+        Set<Integer> external = new HashSet<>(externallyOccupiedHostIds);
 
         synchronized (mLock) {
             State current = readStateLocked();

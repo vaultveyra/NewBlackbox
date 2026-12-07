@@ -73,12 +73,85 @@ Required validation (all initially OPEN / NOT RUN):
 - Stage 9.14 provenance/license/NOTICE remains a separate release blocker.
 - No signed or commercial release while Stage 9.14 is unresolved.
 
-6. CURRENT CHECKPOINT
+6. CHECKPOINT 1 — AUTHORIZATION / BRANCH
 - Authorization: RECORDED.
 - Isolated branch: CREATED and verified at the approved base SHA.
-- This commit: DOCUMENTATION ONLY.
+- Commit 3356b98fd0fd280e22c9d11b721939f0c717cf65: DOCUMENTATION ONLY.
 - Engine source changes: NOT STARTED.
 - AccountManager synthetic tests: 0 / 37 executed.
 - Stage 9.44 deletion tests: 0 / 100 executed.
 - Emulator/device validation: NOT RUN.
 - Main/upstream/PR #4: untouched by this execution branch operation.
+
+7. CHECKPOINT 2 — PHASE A SOURCE INVENTORY
+The following paths were fetched from the new branch, which at this point still
+contains the approved base source tree:
+- IBAccountManagerService.aidl blob:
+  f2f577ac173965afb822cbe622d56606e13f4f5d
+- BAccountManagerService.java blob:
+  ed08606ac8405f2a4ae3f6c842c4fe17bf88bafb
+- BProcessManagerService.java blob:
+  b699bcbaf356b2ac45b4d4368a52e3cc2bb0b51c
+- ProcessRecord.java blob:
+  4b5bbd271a3977525ac89e894cf9201e3e095300
+- TokenCache.java blob:
+  5ff0792333c003113b8f6ca7f860c3df73a6c906
+- BUserAccounts.java blob:
+  b83288c7f8e67ec258b83710d82a905b8e4c6983
+
+Independent AIDL parity check:
+- 34 active declarations.
+- 34 unique names.
+- 34 matching Java public implementations found.
+- No duplicate declaration and no missing Java method.
+- Proposed policy counts from Stage 9.10 REV6: 27 VIRTUAL_CALLER_SCOPED,
+  1 EXPLICIT_CROSS_USER_INTERNAL (copyAccountToUser), and 6
+  UNSUPPORTED_FAIL_CLOSED. Zero functional HOST_OR_SYSTEM_ONLY methods are
+  currently approved by that proposal. These are policy proposals, not
+  existing runtime enforcement.
+
+Source-confirmed AM defects rechecked:
+- AM-01: invalidateAuthToken removes matching values from accountUserData
+  rather than authTokens; TokenCache predicate is missing package and token
+  type dimensions.
+- AM-02: getAuthToken takes callerPkg from caller-supplied
+  KEY_ANDROID_PACKAGE_NAME in loginOptions.
+- AM-03: asynchronous Session retains BUserAccounts but not an immutable
+  package/user/process-incarnation scope.
+- AM-04: getUserAccounts(userId) lazily creates a numeric-only bucket without
+  validating a live registered Clone scope.
+- AM-05: PID lookup returns a mutable ProcessRecord after releasing its lock;
+  PID-list writer paths do not consistently use the reader lock, Binder UID
+  is not checked, and unknown PID falls back to virtual userId 0.
+
+These are source-confirmed control/correctness gaps, not reproduced foreign-UID
+exploits. No real account, password, userData, authToken, TokenCache entry or
+Session was accessed.
+
+Phase A is NOT COMPLETE. The complete internal call-site review, common PID
+registry synchronization/lock-order proof, C0 startup/installer admission
+reconciliation, and final store-schema freeze remain required before source
+changes. Do not mark the policy freeze complete based solely on AIDL parity.
+
+8. C0 DOCUMENT METADATA NOTE
+The approved C0 file is identified by its exact filename
+STAGE_9_45_C0_USER_REGISTRY_AND_DELETION_CONTRACT_SPEC_REV68_2026-12-05.txt
+and its final END ADDENDUM 49 — REVISION 68 section. Its opening status line
+still says “SPEC REVISION 30 (CONSOLIDATED)”; this is an editorial metadata
+inconsistency. Preserve the historical text; do not silently rewrite it.
+
+9. CURRENT CHECKPOINT
+- User authorization: RECORDED.
+- Branch creation: VERIFIED.
+- Documentation record: COMMITTED and read back.
+- AIDL inventory/parity: VERIFIED at the source blob identities above.
+- Phase A contract freeze: IN PROGRESS, not yet accepted as complete.
+- C0 registry implementation: NOT STARTED.
+- AccountManager composite implementation: NOT STARTED.
+- Unified deletion coordinator: NOT STARTED.
+- Stage 9.10 synthetic tests: 0 / 37 executed.
+- Stage 9.44 deletion tests: 0 / 100 executed.
+- Build/CI for the documentation commit: no workflow run was returned.
+- No Engine source, AIDL, manifest, Gradle, workflow, account, credential,
+  token, Session, Clone or device-private data was changed or accessed after
+  branch creation.

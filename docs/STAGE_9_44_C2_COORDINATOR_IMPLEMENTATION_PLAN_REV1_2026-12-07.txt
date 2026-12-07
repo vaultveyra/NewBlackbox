@@ -1016,3 +1016,119 @@ Disposition:
   part of this audit.
 
 END JOBSCHEDULER OWNER / CANCELLATION BARRIER
+
+
+----------------------------------------------------------------------
+9.P ACTIVITY / ACTIVITIES / USERSPACE / PENDINGINTENT TEARDOWN BARRIER
+----------------------------------------------------------------------
+
+Source-audited lifecycle and ownership gaps:
+- BActivityManagerService stores UserSpace objects by virtual userId, but
+  nearly every entrypoint obtains them through getOrCreateSpaceLocked().
+  A callback or caller racing deletion can recreate the target UserSpace after
+  it has been removed unless every user-bound entrypoint participates in the
+  same exact-user admission protocol.
+- UserSpace contains ActiveServices, ActivityStack and an IBinder-keyed
+  PendingIntentRecord map. Removing only the UserSpace map entry does not stop
+  host proxy services, finish target virtual activities, revoke callbacks or
+  prove host PendingIntent absence.
+- ActiveServices.startService creates a host ProxyService Intent and launches
+  Context.startService from a detached Thread. Returning from the Binder call
+  does not prove that the queued Thread has completed; without an admitted task
+  barrier, the detached launch can start a target service after deletion closes.
+- ActiveServices tracks running service records and connections, but does not
+  currently expose a verified exact-user teardown/readback contract for the
+  host ProxyService instances and Binder connection records.
+- ActivityStack tracks TaskRecord collections and mLaunchingActivities, with a
+  Handler timeout message for launching ActivityRecord objects. Deletion must
+  cancel pending launch timeouts/callback state and finish exact target
+  activities before the underlying virtual process is stopped.
+- Host task IDs and host RecentTaskInfo are shared host-framework state. A
+  broad host task sweep or global finish/cancel is not an acceptable target-user
+  deletion method.
+- PendingIntentRecord currently stores only UID and packageName in a per-user
+  map. Removing that map entry does not, by itself, prove that the matching
+  host IntentSender/PendingIntent is revoked or that no host callback can still
+  arrive.
+- Lifecycle callbacks (activity-created/resumed/destroyed, service connected,
+  service-destroyed, broadcast completion) can arrive late from an already
+  running process and must not recreate or republish target UserSpace state.
+
+Normative rule before implementation:
+1. Every BActivityManagerService user-bound entrypoint must validate the exact
+   virtual user and acquire an admission lease before reading or creating
+   UserSpace state. This includes service start/stop/bind/unbind, service
+   callbacks, activity start/callbacks, broadcast scheduling/completion,
+   running-service/process queries, provider acquisition, process init/restart,
+   intent-sender registration/lookup and all hidden Binder paths.
+2. Keep the lease through the complete operation that can enqueue host work.
+   Detached service-start tasks must carry explicit target user/incarnation
+   ownership and be drainable/cancellable; they may not outlive the admitted
+   operation unnoticed. Do not retain the lifecycle monitor while calling
+   Binder, Android framework APIs, binding/unbinding, or disk I/O.
+3. Deletion must close admission and drain all already-admitted target-user
+   ActivityManager operations before recording subsystem purge. Fresh calls and
+   late callbacks must fail closed before UserSpace lookup/materialization.
+4. Finish only ActivityRecord / TaskRecord entries whose immutable userId equals
+   the target. Cancel their pending launch timeout messages and remove exact
+   target mLaunchingActivities entries. Never clear or finish sibling-user or
+   host-owned tasks. Host task-manager readback must be scoped to identities
+   whose ownership is proven; if it is not, report retryable failure.
+5. ActiveServices must retain enough ownership metadata for every host proxy
+   service start and connection to stop the exact proxy component/instance.
+   Stop/cancel and wait for exact target service destruction and Binder
+   connection cleanup before clearing target records. A queued detached start
+   must be prevented from publishing after cancellation.
+6. PendingIntent/IntentSender ownership must be reversible and exact. Revoke
+   only records whose complete target owner tuple is proven, wait for their
+   cancellation/death callbacks, and independently verify absence where host
+   APIs support it. An in-memory map clear is not proof of host revocation.
+7. Order the hook so target activities can receive orderly finish while their
+   virtual processes are still alive; then stop exact target virtual processes,
+   await process death, and only then discard residual ActivityStack,
+   ActiveServices, launch, connection and PendingIntent bookkeeping.
+8. Process death and host callback races must be idempotent. Repeated deletion
+   cannot stop a sibling process or remove a newly created UserSpace for a
+   different lifecycle/incarnation.
+9. Add a dedicated BActivityManagerService.removeUserForDeletion(userId,
+   timeoutMillis) result-bearing hook only after the above ownership and host
+   operation contracts are implemented. It must return retryable failure on
+   timeout, unknown ownership, incomplete host cancellation or failed readback.
+10. No coordinator SUCCESS may rely only on mUserSpace.remove(userId) or empty
+    in-memory collections. An independent verifier must prove target absence
+    and sibling preservation.
+
+Required synthetic acceptance:
+- AM-DEL-01: every public/private Binder entrypoint is lease-wrapped before
+  getOrCreateSpaceLocked; no target UserSpace resurrection after gate close.
+- AM-DEL-02: fresh target service/activity/broadcast/intent-sender work is
+  rejected after close; sibling work remains admitted.
+- AM-DEL-03: a held in-flight operation delays deletion drain until host work is
+  either completed or deterministically cancelled.
+- AM-DEL-04: detached startService worker cannot start after deletion
+  cancellation and cannot hot-loop on failure.
+- AM-DEL-05: exact target ActivityRecords finish; sibling and host activities
+  remain unchanged.
+- AM-DEL-06: target launch timeout Handler messages and launching records are
+  cancelled; delayed onActivityCreated cannot republish target state.
+- AM-DEL-07: target ProxyServices and connection Binder records are stopped,
+  destroyed and independently read back absent.
+- AM-DEL-08: target PendingIntent/IntentSender records are revoked with
+  ownership proof; ambiguous host records force retryable failure.
+- AM-DEL-09: exact target virtual processes stop and die before residual
+  bookkeeping is cleared; sibling processes remain alive.
+- AM-DEL-10: callback races (service destroy, activity destroy, binder death,
+  broadcast finish) are idempotent and do not recreate UserSpace.
+- AM-DEL-11: repeated teardown is idempotent across retry/restart.
+- AM-DEL-12: injected host stop/finish/revocation/readback failures never
+  produce a success-shaped deletion result.
+
+Disposition:
+- Activity/ActiveServices/UserSpace teardown hook: NOT IMPLEMENTED / NOT VERIFIED.
+- The coordinator must keep this subsystem as a retryable blocker until
+  AM-DEL-01..12 and independent target-absence/sibling-preservation readback
+  pass on the exact branch head.
+- Do not run teardown against real app sessions or device activities during
+  this synthetic audit.
+
+END ACTIVITY / USERSPACE / PENDINGINTENT TEARDOWN BARRIER

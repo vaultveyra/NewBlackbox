@@ -153,3 +153,62 @@ Do not mark Phase B complete until:
   recovery and postcondition verification pass.
 
 END VERIFICATION UPDATE
+
+
+======================================================================
+9. CURRENT IMPLEMENTATION / VERIFICATION RECONCILIATION
+Date: 2026-12-07
+This section supersedes earlier pre-implementation status statements above
+without deleting the historical checkpoint or changing REV6 requirements.
+
+Phase B implementation present on the isolated branch:
+- ProcessCallerSnapshot / ProcessRecord / synchronized process PID registry:
+  SOURCE PRESENT.
+- AccountScope / AccountScopeKey / AccountScopeResolver:
+  SOURCE PRESENT.
+- Separate account-scopes.bin VVAS v1 CompositeAccountStore:
+  SOURCE PRESENT.
+- BAccountManagerService composite-scope persistence and package/user-aware
+  TokenCache integration: SOURCE PRESENT.
+- Legacy numeric-only accounts.conf: no read/import/fallback/migration or
+  modification was performed by this work.
+- No real account, credential, token, Session, authenticator or Clone-private
+  data was accessed or changed.
+
+Test source inventory at exact tested head
+4e916755d7f48e5166da1b289ed48917451f7977:
+- AccountScopeContractTest: 5 @Test annotations.
+- ProcessCallerSnapshotTest: 5.
+- CompositeAccountStoreTest: 12.
+- Dedicated Stage 9.10 scope-contract/store source inventory: 22.
+- Total repository JVM @Test source annotations: 74
+  (70 Bcore + 4 App), including three new Stage 9.44 Gate-recovery tests.
+- Android instrumentation source annotations: 4; APK compile/package only.
+These are source annotations. The workflow did not upload a test-results
+artifact, so this checklist does not substitute annotation totals for a
+report-derived executed-test count.
+
+Exact-head CI run 47883247164 / job 146853388778:
+- :Bcore:testDebugUnitTest — SUCCESS.
+- :app:testDebugUnitTest — SUCCESS.
+- Bcore/app Debug assemble, Android test APK assemble, black-reflection and
+  compiler assemble — SUCCESS.
+- BUILD SUCCESSFUL in 3m 51s; 130 actionable tasks.
+- Git worktree cleanliness check — SUCCESS.
+- No emulator, physical device, live Binder or authenticator test was run.
+
+Stage 9.10 acceptance boundary:
+- The 34 AIDL methods remain the policy inventory from REV6.
+- The contractual 37 required case IDs have NOT been mapped one-to-one to
+  named assertions and are NOT marked 37/37 accepted.
+- The 22 dedicated Stage 9.10 source annotations and green general CI tasks
+  are not a substitute for the contractual 37-case coverage matrix.
+- Phase B source/test tasks: PRESENT / CI TASKS SUCCESS.
+- Stage 9.10 full contractual acceptance: INCOMPLETE.
+- Binder/Session/authenticator runtime and API 27/current Android/device
+  validation: NOT RUN.
+
+No release, signing, upload, deployment or Telegram action is authorized.
+PR #4 remains OPEN / DRAFT / UNMERGED; Fork main and upstream remain untouched.
+
+END CURRENT IMPLEMENTATION / VERIFICATION RECONCILIATION

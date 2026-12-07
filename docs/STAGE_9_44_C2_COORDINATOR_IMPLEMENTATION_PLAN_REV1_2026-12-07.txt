@@ -1499,3 +1499,43 @@ Required synthetic assertion:
   written; a non-null empty set remains a valid empty namespace snapshot.
 
 END MANDATORY HOST JOB SNAPSHOT INVARIANT
+
+
+----------------------------------------------------------------------
+9.R.3 STORE CONCURRENCY / REAL ATOMICFILE / MANIFEST SLOT BOUND
+----------------------------------------------------------------------
+
+Additional source and test refinements:
+- MAX_PROXY_BPID is now bound to ProxyManifest.FREE_COUNT rather than a
+  duplicated literal; the owner ledger and declared ProxyJobService P0..P49
+  pool cannot silently drift apart.
+- The synthetic test suite creates 20 independent JobOwnerStore instances
+  against one shared store path and MemoryStorage, starts 20 writers behind a
+  CountDownLatch, and asserts unique host IDs plus one exact process-slot
+  generation across concurrently reserved jobs for the same process owner.
+- A separate race-independent test proves one virtual process owner cannot
+  acquire a second bpid while its first lease remains active.
+- A Robolectric test now uses the production AtomicFileStorage and an actual
+  file under the Robolectric application cache directory. It verifies
+  reserve -> durable write -> ACTIVE transition -> new store instance ->
+  reloaded owner/host ID/bpid/generation/state and then removes the fixture.
+- Latest store test source inventory: 17 @Test methods. This number is source
+  inventory only until the exact latest test SHA has a successful CI run.
+
+Verification boundary:
+- The last exact CI-green production/test head remains
+  537626b11c16683dd4d44631b4e0a33e2900611e (11 test methods on that head).
+- Workflow run 47900717851 is queued against older source head
+  8394268fa8696c04b9a78655864e6284dd862df5 and has no Job allocated yet.
+- Latest source head at this addendum is
+  e06aad20d6f0c99f116d6674458ef74d79f16dcb. No successful exact-head CI exists
+  for this latest source head at record time.
+- The 8394268... queued run does not include the later ProxyManifest.FREE_COUNT
+  source change or the real AtomicFileStorage test.
+- Do not mark the latest 17-test suite as accepted until a CI run on e06... (or
+  a later exact source head) completes all configured tasks successfully and
+  passes the clean-worktree assertion.
+- Store-only milestone still does not wire the ledger into live Scheduler,
+  ProcessManager allocation or proxy callback dispatch.
+
+END STORE CONCURRENCY / ATOMICFILE / MANIFEST BOUND

@@ -82,7 +82,9 @@ public class BProcessManagerService implements ISystemService {
             app.userId = userId;
 
             bProcess.put(processName, app);
-            mPidsSelfLocked.add(app);
+            synchronized (mPidsSelfLocked) {
+                mPidsSelfLocked.add(app);
+            }
 
             synchronized (mProcessMap) {
                 mProcessMap.put(buid, bProcess);
@@ -90,10 +92,17 @@ public class BProcessManagerService implements ISystemService {
             if (!initAppProcessL(app)) {
                 
                 bProcess.remove(processName);
-                mPidsSelfLocked.remove(app);
+                synchronized (mPidsSelfLocked) {
+                    mPidsSelfLocked.remove(app);
+                }
                 app = null;
             } else {
-                app.pid = getPid(BlackBoxCore.getContext(), ProxyManifest.getProcessName(app.bpid));
+                int startedPid = getPid(
+                        BlackBoxCore.getContext(),
+                        ProxyManifest.getProcessName(app.bpid));
+                synchronized (mPidsSelfLocked) {
+                    app.pid = startedPid;
+                }
             }
         }
         return app;
@@ -199,7 +208,9 @@ public class BProcessManagerService implements ISystemService {
                     mProcessMap.remove(record.buid);
                 }
             }
-            mPidsSelfLocked.remove(record);
+            synchronized (mPidsSelfLocked) {
+                mPidsSelfLocked.remove(record);
+            }
 
             removeProc(record);
             BNotificationManagerService.get().deletePackageNotification(record.getPackageName(), record.userId);
@@ -218,35 +229,44 @@ public class BProcessManagerService implements ISystemService {
     }
 
     public void killAllByPackageName(String packageName) {
+        // Resolve package metadata before entering the PID-registry lock.
+        final int appId = BPackageManagerService.get().getAppId(packageName);
         synchronized (mProcessLock) {
+            List<ProcessRecord> killed = new ArrayList<>();
             synchronized (mPidsSelfLocked) {
-                List<ProcessRecord> tmp = new ArrayList<>(mPidsSelfLocked);
-                int appId = BPackageManagerService.get().getAppId(packageName);
                 for (ProcessRecord processRecord : mPidsSelfLocked) {
-                    int appId1 = BUserHandle.getAppId(processRecord.buid);
-                    if (appId == appId1) {
-                        mProcessMap.remove(processRecord.buid);
-                        tmp.remove(processRecord);
-                        processRecord.kill();
+                    int processAppId = BUserHandle.getAppId(processRecord.buid);
+                    if (appId == processAppId) {
+                        killed.add(processRecord);
                     }
                 }
-                mPidsSelfLocked.clear();
-                mPidsSelfLocked.addAll(tmp);
+                mPidsSelfLocked.removeAll(killed);
+            }
+
+            // Do process-map mutation and kill outside the PID lock.
+            for (ProcessRecord processRecord : killed) {
+                mProcessMap.remove(processRecord.buid);
+                processRecord.kill();
             }
         }
     }
 
     public void killPackageAsUser(String packageName, int userId) {
+        final int appId = BPackageManagerService.get().getAppId(packageName);
+        final int buid = BUserHandle.getUid(userId, appId);
         synchronized (mProcessLock) {
-            int buid = BUserHandle.getUid(userId, BPackageManagerService.get().getAppId(packageName));
             Map<String, ProcessRecord> process = mProcessMap.get(buid);
-            if (process == null)
+            if (process == null) {
                 return;
-            for (ProcessRecord value : process.values()) {
-                value.kill();
-                mPidsSelfLocked.remove(value);
+            }
+            List<ProcessRecord> stopped = new ArrayList<>(process.values());
+            synchronized (mPidsSelfLocked) {
+                mPidsSelfLocked.removeAll(stopped);
             }
             mProcessMap.remove(buid);
+            for (ProcessRecord value : stopped) {
+                value.kill();
+            }
         }
     }
 
@@ -276,6 +296,47 @@ public class BProcessManagerService implements ISystemService {
         return callingProcess.userId;
     }
 
+    /**
+     * Captures a trusted Binder caller identity. The returned object is a
+     * defensive immutable copy and never exposes a mutable ProcessRecord.
+     */
+    public ProcessCallerSnapshot resolveCallerSnapshot(int callingPid, int callingUid) {
+        synchronized (mPidsSelfLocked) {
+            return ProcessCallerSnapshot.resolveFromLockedRegistry(
+                    callingPid, callingUid, mPidsSelfLocked);
+        }
+    }
+
+    /**
+     * Revalidates a captured process incarnation. No Binder, PackageManager,
+     * process-map or other lock is acquired while holding the PID lock.
+     */
+    public boolean isProcessSnapshotCurrent(ProcessCallerSnapshot snapshot) {
+        if (snapshot == null || !snapshot.isStructurallyValid()) {
+            return false;
+        }
+        synchronized (mPidsSelfLocked) {
+            ProcessRecord matched = null;
+            int matches = 0;
+            for (ProcessRecord record : mPidsSelfLocked) {
+                if (record != null && record.pid == snapshot.callingPid) {
+                    matched = record;
+                    matches++;
+                    if (matches > 1) {
+                        return false;
+                    }
+                }
+            }
+            return matches == 1 && snapshot.matchesLiveRecord(
+                    snapshot.callingPid, snapshot.callingUid, matched);
+        }
+    }
+
+    /**
+     * Compatibility lookup for non-authorization callers only. Authorization
+     * code must use resolveCallerSnapshot() instead of retaining this mutable
+     * ProcessRecord after the method releases the registry lock.
+     */
     public ProcessRecord findProcessByPid(int pid) {
         synchronized (mPidsSelfLocked) {
             for (ProcessRecord processRecord : mPidsSelfLocked) {

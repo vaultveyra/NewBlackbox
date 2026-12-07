@@ -5,6 +5,7 @@ on:
     branches:
       - "veyra/stage-9-10-9-44-implementation"
     paths:
+      - ".github/workflows/veyra-stage-9-isolated-ci.yml"
       - "Bcore/**"
       - "app/src/**"
       - "black-reflection/**"

@@ -169,3 +169,29 @@ inconsistency; it was not silently rewritten.
 - Stage 9.44 tests: 0 / 100 executed.
 - Physical device validation: NOT RUN.
 - Fork main, upstream, VeyraVault main and PR #4 remain untouched.
+
+
+11. ADDENDUM — POST-CI TRIAGE CHECKPOINT (2026-12-07)
+- The first two observed CI attempts (47784152362 and 47784554308) failed only at
+  unit-test compilation because FileInputStream was not imported by the new
+  test fixture. Both logs show Bcore main Java compilation and AIDL compilation
+  had completed successfully before that test-source error.
+- The missing import was added and verified by reading the branch file back.
+- Additional synthetic tests were committed for migration idempotency, crash-after-
+  reservation, invalid magic/truncation/lifecycle values, monotonic deletion
+  operation IDs, stage regression and terminal DELETED behavior.
+- UserRegistryStore now rejects retryable deletion state at or beyond VERIFIED,
+  and validates that nextDeletionOperationId is greater than every persisted
+  operationId.
+- Current test source count: 13 Bcore JUnit test methods and 3 Android
+  instrumentation test methods.
+- The workflow includes :app:assembleDebugAndroidTest so the Parcelable test APK
+  is compiled. It does not claim that instrumentation has run on an emulator.
+- Latest code correction commit:
+  9d532cf2cc725596623787d7ef2e92af79b7fac1
+- No workflow result for the corrected/latest branch head was returned at this
+  checkpoint. The two failures above are pre-import-fix runs and are not counted
+  as results for the corrected head. C0 remains IN PROGRESS / NOT VERIFIED.
+- Stage 9.10 AccountManager source and AIDL remain unchanged; Stage 9.10 Phase A
+  remains IN PROGRESS and 0/37 synthetic tests have run.
+- Stage 9.44 coordinator remains NOT STARTED; T1-T100 remain 0 executed.

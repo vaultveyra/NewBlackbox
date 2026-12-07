@@ -21,6 +21,7 @@ import java.util.concurrent.TimeUnit;
 import top.niunaijun.blackbox.core.env.BEnvironment;
 import top.niunaijun.blackbox.core.system.ISystemService;
 import top.niunaijun.blackbox.core.system.location.BLocationManagerService;
+import top.niunaijun.blackbox.core.system.accounts.BAccountManagerService;
 import top.niunaijun.blackbox.core.system.BProcessManagerService;
 import top.niunaijun.blackbox.core.system.pm.BPackageManagerService;
 import top.niunaijun.blackbox.utils.CloseUtils;
@@ -332,10 +333,12 @@ public class BUserManagerService extends IBUserManagerService.Stub implements IS
                     if (!BLocationManagerService.get().removeUserForDeletion(userId, 5000L)) {
                         return "LOCATION_PURGE_NOT_VERIFIED";
                     }
-                    // AccountManager and notification hooks are still pending.
-                    // Keep the stage retryable and never advance on location-only
-                    // completion.
-                    return "SUBSYSTEM_HOOKS_PENDING";
+                    if (!BAccountManagerService.get().removeUserForDeletion(userId, 5000L)) {
+                        return "ACCOUNT_MANAGER_PURGE_NOT_VERIFIED";
+                    }
+                    // Notifications and remaining host/runtime hooks are not
+                    // yet complete. Keep the durable operation retryable.
+                    return "NOTIFICATION_HOOK_PENDING";
                 }
                 // Activity/ActiveServices, Jobs, AccountManager, notifications,
                 // host metadata and shortcut hooks are still required.

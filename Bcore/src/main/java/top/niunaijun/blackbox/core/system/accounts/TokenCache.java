@@ -34,6 +34,22 @@ public class TokenCache {
         this.packageName = packageName;
     }
 
+    public boolean belongsToVirtualUser(int targetUserId) {
+        return userId == targetUserId;
+    }
+
+    public boolean matchesTokenInvalidationScope(String targetPackage, int targetUserId,
+                                                  Account targetAccount,
+                                                  String targetAccountType,
+                                                  String targetToken) {
+        return userId == targetUserId
+                && Objects.equals(packageName, targetPackage)
+                && account != null
+                && account.equals(targetAccount)
+                && Objects.equals(account.type, targetAccountType)
+                && Objects.equals(authToken, targetToken);
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) return true;

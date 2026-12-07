@@ -532,6 +532,7 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
             if (option.isFlag(InstallOption.FLAG_URI_FILE)) {
                 apkFile = new File(BEnvironment.getCacheDir(),
                         UUID.randomUUID().toString() + ".apk");
+                temporaryApk = true;
                 InputStream input = BlackBoxCore.getContext()
                         .getContentResolver().openInputStream(Uri.parse(file));
                 if (input == null) {
@@ -540,7 +541,6 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
                 try (InputStream source = input) {
                     FileUtils.copyFile(source, apkFile);
                 }
-                temporaryApk = true;
             } else {
                 apkFile = new File(file);
                 if (!apkFile.isFile()) {
@@ -709,7 +709,7 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
             // ACTIVE virtual-user ID.
             synchronized (mPackages) {
                 BPackageSettings ps = mPackages.get(packageName);
-                return ps != null && ps.getInstalled(BUserHandle.USER_ALL);
+                return ps != null && ps.getUserIds().contains(BUserHandle.USER_ALL);
             }
         }
         if (!sUserManager.exists(userId)) return false;

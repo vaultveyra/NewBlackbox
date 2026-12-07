@@ -65,20 +65,21 @@ public class UserRegistryStoreTest {
         // was first installed. User.conf proves ACTIVE; directory-only ID 11
         // must be retired but must not be exposed as ACTIVE.
         UserRegistryStore afterLegacyBuild = new UserRegistryStore(file);
-        afterLegacyBuild.loadOrMigrate(Arrays.asList(0, 3, 8),
-                Arrays.asList(1, 5, 11));
+        afterLegacyBuild.loadOrMigrate(Arrays.asList(0, 3, 15, 8),
+                Arrays.asList(1, 5, 20));
         assertTrue(afterLegacyBuild.isUserActive(8));
-        assertFalse(afterLegacyBuild.isUserActive(11));
-        assertEquals(11, afterLegacyBuild.getHighWaterUserId());
-        assertEquals(12, afterLegacyBuild.reserveNextUserId());
+        assertTrue(afterLegacyBuild.isUserActive(15));
+        assertFalse(afterLegacyBuild.isUserActive(20));
+        assertEquals(20, afterLegacyBuild.getHighWaterUserId());
+        assertEquals(21, afterLegacyBuild.reserveNextUserId());
 
         // A missing low ID below high-water is not reopened from old evidence.
         UserRegistryStore later = new UserRegistryStore(file);
-        later.loadOrMigrate(Arrays.asList(0, 3, 8, 9),
+        later.loadOrMigrate(Arrays.asList(0, 3, 8, 15, 14),
                 Collections.<Integer>emptyList());
-        assertFalse(later.isUserActive(9));
-        assertEquals(12, later.getHighWaterUserId());
-        assertEquals(13, later.reserveNextUserId());
+        assertFalse(later.isUserActive(14));
+        assertEquals(21, later.getHighWaterUserId());
+        assertEquals(22, later.reserveNextUserId());
     }
 
     @Test

@@ -672,10 +672,7 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         if (customTokens) {
             
             String token = readCachedTokenInternal(
-                    accounts,
-                    account,
-                    authTokenType,
-                    callerPkg);
+                    scope, accounts, account, authTokenType);
             if (token != null) {
                 if (Log.isLoggable(TAG, Log.VERBOSE)) {
                     Log.v(TAG, "getAuthToken: cache hit ofr custom token authenticator.");
@@ -747,7 +744,7 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
                                 return;
                             }
                             saveCachedToken(
-                                    mAccounts, account, callerPkg, authTokenType,
+                                    scope, mAccounts, account, authTokenType,
                                     authToken, expiryMillis);
                         }
                     }
@@ -939,58 +936,60 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
                 "getPackagesAndVisibilityForAccount is fail-closed and unsupported");
     }
 
-    protected void saveCachedToken(BUserAccounts accounts,
-                                   Account account,
-                                   String callerPkg,
-                                   String tokenType,
-                                   String token,
-                                   long expiryMillis) {
-        if (account == null || tokenType == null || callerPkg == null) {
-            return;
+    protected void saveCachedToken(AccountScope scope, BUserAccounts accounts,
+                                    Account account, String tokenType,
+                                    String token, long expiryMillis) {
+        if (scope == null || accounts == null || account == null
+                || tokenType == null || token == null) {
+            throw new IllegalArgumentException("Invalid composite custom-token cache entry");
         }
-        TokenCache cache = new TokenCache(accounts.userId, account, callerPkg, tokenType, token, expiryMillis);
+        if (!AccountScopeResolver.isCurrent(scope)
+                || accounts.userId != scope.key.virtualUserId) {
+            throw new SecurityException("Stale AccountScope cannot populate TokenCache");
+        }
+        TokenCache cache = new TokenCache(
+                scope.key.virtualUserId, account, scope.key.virtualPackageName,
+                tokenType, token, expiryMillis);
         synchronized (mTokenCaches) {
+            // Replace only the exact (package,user,account,type) cache slot.
+            Iterator<TokenCache> iterator = mTokenCaches.iterator();
+            while (iterator.hasNext()) {
+                TokenCache previous = iterator.next();
+                if (previous.userId == cache.userId
+                        && previous.packageName.equals(cache.packageName)
+                        && previous.account.equals(cache.account)
+                        && previous.authTokenType.equals(cache.authTokenType)) {
+                    iterator.remove();
+                }
+            }
             mTokenCaches.add(cache);
         }
     }
 
-    protected void saveAuthTokenToDatabase(AccountScope scope, BUserAccounts accounts,
-                                           Account account, String authTokenType,
-                                           String authToken) {
-        if (scope == null || accounts == null || account == null) {
-            throw new IllegalArgumentException("AccountScope, bucket and account are required");
+    protected String readCachedTokenInternal(AccountScope scope, BUserAccounts accounts,
+                                             Account account, String tokenType) {
+        if (scope == null || accounts == null || account == null || tokenType == null
+                || !AccountScopeResolver.isCurrent(scope)
+                || accounts.userId != scope.key.virtualUserId) {
+            return null;
         }
-        commitScopeMutation(scope, accounts, bucket -> {
-            BAccount entry = bucket.getAccount(account);
-            if (entry == null) {
-                throw new IllegalArgumentException("Authenticator returned token for unknown account");
-            }
-            entry.authTokens.put(authTokenType, authToken);
-            return true;
-        });
-    }
-
-    protected String readCachedTokenInternal(
-            BUserAccounts accounts,
-            Account account,
-            String tokenType,
-            String callingPackage) {
         long nowTime = System.currentTimeMillis();
         synchronized (mTokenCaches) {
             Iterator<TokenCache> iterator = mTokenCaches.iterator();
             while (iterator.hasNext()) {
                 TokenCache next = iterator.next();
-
-                if (next.userId == accounts.userId && next.account.equals(account) && next.authTokenType.equals(tokenType) && next.packageName.equals(callingPackage)) {
+                if (next.userId == scope.key.virtualUserId
+                        && next.account.equals(account)
+                        && next.authTokenType.equals(tokenType)
+                        && next.packageName.equals(scope.key.virtualPackageName)) {
                     if (next.expiryEpochMillis > nowTime) {
                         return next.authToken;
-                    } else {
-                        iterator.remove();
                     }
+                    iterator.remove();
                 }
             }
-            return null;
         }
+        return null;
     }
 
     protected String readAuthTokenInternal(BUserAccounts accounts, Account account,

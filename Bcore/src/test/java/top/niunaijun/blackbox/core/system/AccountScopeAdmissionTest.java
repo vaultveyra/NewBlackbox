@@ -59,7 +59,7 @@ public class AccountScopeAdmissionTest {
 
             Future<Boolean> deletionDrain =
                     executor.submit(() -> target.closeAndDrain(2000L));
-            assertTrue(target.awaitClosed(1, TimeUnit.SECONDS));
+            assertTrue(target.awaitClosed(1000L));
             assertFalse("deletion must wait for the in-flight callback",
                     deletionDrain.isDone());
 

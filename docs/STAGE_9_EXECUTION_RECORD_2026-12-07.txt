@@ -1746,3 +1746,63 @@ Preservation:
 - No signing, release, upload, deployment or Telegram step ran.
 
 END JOB OWNER STORE EXTENDED ACCEPTANCE PENDING CI
+
+
+======================================================================
+45. JOB OWNER STORE CONCURRENCY + ATOMICFILE TESTS — LATEST SHA PENDING
+Date: 2026-12-07
+
+Latest source commit:
+e06aad20d6f0c99f116d6674458ef74d79f16dcb
+
+Additional source refinement:
+- JobOwnerStore.MAX_PROXY_BPID now references ProxyManifest.FREE_COUNT instead
+  of duplicating 50.
+
+Additional tests in JobOwnerStoreTest:
+- concurrentStoreInstancesAllocateUniqueHostIdsAndOneProcessLease:
+  20 independent JobOwnerStore instances share one file path/storage and
+  reserve jobs concurrently behind CountDownLatch. The fixture asserts all
+  host IDs are unique, all same-process jobs share one slot generation and
+  the resulting durable ledger contains all 20 entries.
+- oneVirtualProcessCannotAcquireSecondProxySlot:
+  the same (user, package, process) owner is rejected when it tries to reserve
+  a different bpid while its first process-slot lease remains present.
+- atomicFileStorageRoundTripsDurableOwnerAndSlotLease:
+  production AtomicFileStorage writes a real Robolectric cache file; a new
+  JobOwnerStore instance reads back the exact owner identity, host ID, bpid,
+  slot generation and ACTIVE state, then cleans the synthetic file.
+- Current test source contains 17 @Test methods. This is not a report-derived
+  execution count.
+
+Exact CI state:
+- Green baseline: run 47899419978 / Job 146910816095, exact source head
+  537626b11c16683dd4d44631b4e0a33e2900611e, SUCCESS; it predates the extended
+  17-test suite and ProxyManifest bound.
+- Run 47900717851 was created for earlier source head
+  8394268fa8696c04b9a78655864e6284dd862df5 and is QUEUED with zero Jobs at the
+  time of this record.
+- Latest source head e06aad20d6f0c99f116d6674458ef74d79f16dcb is newer than the
+  queued run; no successful exact-head CI is yet present.
+- Runs 47899981555, 47900105394 and 47900390440 ended with startup_failure and
+  zero Jobs; these are GitHub Actions pre-job startup failures, not Gradle
+  failures or test results.
+- No source test on the latest head is declared PASS until an exact-head
+  Actions run completes :Bcore:testDebugUnitTest, :app:testDebugUnitTest,
+  configured Debug assemblies, and the clean-worktree assertion.
+
+Still not implemented:
+- JobOwnerStore is not connected to BJobManagerService schedule/enqueue/cancel.
+- ProcessManager has no persisted bpid reservation snapshot integration.
+- ProxyJobService cold callback reverse mapping/bootstrap is not implemented.
+- Host Scheduler exact schedule/cancel/readback and exact-user teardown are not
+  implemented.
+- Global host Job ID range exclusivity/native callsite audit is outstanding.
+- Stage 9.44 C2.3 Jobs hook remains NOT IMPLEMENTED / NOT VERIFIED.
+
+Preservation:
+- No real Host or virtual Job was scheduled, cancelled, queried or changed.
+- No Clone data, AccountManager data or device-private state was accessed.
+- Fork main, upstream main, VeyraVault main and PR #4 remain untouched.
+
+END JOB OWNER STORE LATEST SOURCE VERIFICATION PENDING

@@ -448,3 +448,97 @@ docs/STAGE_9_10_PHASE_B_COMPOSITE_ACCOUNT_SCOPE_STORE_CHECKLIST_REV1_2026-12-07.
 - Stage 9.44: deletion coordinator NOT STARTED; T1-T100 0 executed.
 - accounts.conf and real account/credential/userData/token/session records:
   not read, opened, migrated or changed.
+
+
+22. EXACT-HEAD CI VERIFICATION — 2026-12-07
+Repository: vaultveyra/NewBlackbox
+Branch: veyra/stage-9-10-9-44-implementation
+Exact tested head: 32f1e663d25a050e21210daf8df73dc40a135df7
+Workflow run: 47800057975
+Job: 146563497951
+Conclusion: SUCCESS
+Build log conclusion: BUILD SUCCESSFUL in 3m 42s; 130 actionable tasks.
+
+Successful verification tasks:
+- :Bcore:testDebugUnitTest
+- :app:testDebugUnitTest
+- :Bcore:assembleDebug
+- :app:assembleDebug
+- :app:assembleDebugAndroidTest
+- :black-reflection:assemble
+- :compiler:assemble
+- native Debug builds for arm64-v8a and armeabi-v7a
+- final git status --porcelain check (working tree clean)
+
+Test-source inventory at the exact tested tree:
+Bcore — 44 @Test methods across six files:
+- AccountScopeContractTest: 5
+- ProcessCallerSnapshotTest: 5
+- CompositeAccountStoreTest: 12
+- VirtualUserInstallScopeTest: 3
+- ParcelableContractRobolectricTest: 5
+- UserRegistryStoreTest: 14
+App — 4 @Test methods:
+- ProfilePageIdentityTest: 4
+Total enumerated: 48 test methods. Both Gradle unit-test tasks completed SUCCESS.
+This is source inventory plus successful Gradle task evidence; no XML report artifact
+was uploaded by this build-only workflow.
+
+Exact source blobs read back:
+- BAccountManagerService.java: 69d22153428e92aa6e88c9510658166bb8ac2e9d
+- CompositeAccountStore.java: 80d1126f0d584b23d9469d8c034ef27a892f8d5a
+- AccountScope.java: af9d9709555b7f03e6e3d5e865bf67ede3ceaa28
+- AccountScopeKey.java: b2042f6980ee0a9eac7a5ac42fcd2f5aec610743
+- AccountScopeResolver.java: cb88281ea5223e805e564ba3e4d97b9622645aa0
+- ProcessCallerSnapshot.java: ec49984c90c1aa3e192228a7bc43166bd6d21d72
+- ProcessRecord.java: 5116450ead97da25261b506631ea8e3048edb5c1
+- UserRegistryStore.java: 36b3cff5fd59caeddb5f077191db7b14ff8c73b0
+- BUserManagerService.java: 7bb2656c4da01f1f61f2fe5839061887ebaea99f
+
+Phase A / B implementation evidence:
+- ProcessRecord has a monotonically allocated process-incarnation ID.
+- ProcessCallerSnapshot and AccountScope are immutable; account durable key remains
+  exactly (virtualPackageName, virtualUserId).
+- AccountScopeResolver captures Binder PID/UID and revalidates the same process
+  incarnation and ACTIVE profile/package state.
+- CompositeAccountStore persists separate VVAS v1 state with AtomicFile; its source
+  documents and tests prohibit accounts.conf fallback/import.
+- BEnvironment exposes the separate account-scopes.bin path.
+- BAccountManagerService contains the transactional commitScopeMutation path
+  (10 source occurrences including declaration/call sites) and zero legacy
+  saveAllAccounts call sites. Persistent writes are scoped to the authenticated
+  AccountScope, and TokenCache lookup/invalidation are package/user-aware.
+- This successful CI verifies compilation and synthetic test tasks for this exact
+  head; it does not prove live Binder/Authenticator integration, real account
+  behavior, emulator or physical-device behavior.
+
+Acceptance boundary:
+- The current 48-test repository suite passed, but the 37 contractual Stage 9.10
+  matrix cases have not yet been mapped one-to-one to named assertions in a
+  signed acceptance matrix. Therefore Stage 9.10 is not marked 37/37 accepted.
+- No real account, password, userData, visibility, authToken, TokenCache,
+  Session, accounts.conf or profile-private data was read or modified.
+- CI produced Debug outputs in the runner, but artifact upload is disabled.
+  Signing, Release, deployment and Telegram were NOT invoked.
+
+23. STAGE 9.44 / C2 DELETION HANDOFF — CURRENT SOURCE STATUS
+- UserRegistryStore contains the durable deletion journal API:
+  beginDeletion, updateDeletionProgress, markDeletionRetryable and
+  markDeletedAfterVerification. These APIs persist lifecycle transitions and
+  are infrastructure only; they do not execute cleanup.
+- BUserManagerService.deleteUser(int) is still the legacy destructive method:
+  it calls BPackageManagerService.deleteUser, removes the user map row, writes
+  user.conf through the legacy writer, and deletes per-user internal/external
+  directories. This method is not yet routed through a unified Stage 9.44
+  coordinator.
+- BPackageManagerService.deleteUser iterates package settings and calls
+  uninstallPackageAsUser; this is not a verified full teardown coordinator.
+- IBUserManagerService AIDL still exposes void deleteUser(int), not the typed
+  result-bearing completion contract.
+- C2 coordinator: NOT IMPLEMENTED.
+- Stage 9.44 tests T1-T100: NOT RUN.
+- Do not use the legacy method for production deletion until the coordinator,
+  exact-scope cleanup, lock-order and recovery gates are implemented and
+  verified. No actual user deletion was performed during this work.
+
+END OF CURRENT EXECUTION UPDATE

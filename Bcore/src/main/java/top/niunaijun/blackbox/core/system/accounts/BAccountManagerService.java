@@ -84,7 +84,11 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
     private static final int MESSAGE_COPY_SHARED_ACCOUNT = 4;
 
     private final BPackageManagerService mPms;
-    private final Map<Integer, BUserAccounts> mUserAccountsMap = new HashMap<>();
+    private final Map<AccountScopeKey, BUserAccounts> mScopedUserAccountsMap = new HashMap<>();
+    private final Object mScopedAccountsLock = new Object();
+    private final Object mCompositeTransactionLock = new Object();
+    private CompositeAccountStore mCompositeAccountStore;
+    private volatile boolean mCompositeStoreReady;
     private final AuthenticatorCache mAuthenticatorCache = new AuthenticatorCache();
 
     private final LinkedList<TokenCache> mTokenCaches = new LinkedList<>();
@@ -104,7 +108,22 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
 
     @Override
     public void systemReady() {
-        loadAccounts();
+        mCompositeStoreReady = false;
+        try {
+            mCompositeAccountStore =
+                    new CompositeAccountStore(BEnvironment.getAccountScopesConf());
+            Map<AccountScopeKey, BUserAccounts> loaded =
+                    mCompositeAccountStore.loadAll();
+            synchronized (mScopedAccountsLock) {
+                mScopedUserAccountsMap.clear();
+                mScopedUserAccountsMap.putAll(loaded);
+            }
+            mCompositeStoreReady = true;
+        } catch (IOException e) {
+            mCompositeAccountStore = null;
+            mCompositeStoreReady = false;
+            Slog.e(TAG, "Composite AccountManager store failed to load; refusing legacy fallback", e);
+        }
         loadAuthenticatorCache(null);
         mPms.addPackageMonitor(this);
     }
@@ -119,55 +138,65 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         loadAuthenticatorCache(packageName);
     }
 
-    private void loadAccounts() {
-        Parcel parcel = Parcel.obtain();
-        InputStream is = null;
-        try {
-            File userInfoConf = BEnvironment.getAccountsConf();
-            if (!userInfoConf.exists()) {
-                return;
-            }
-            is = new FileInputStream(BEnvironment.getAccountsConf());
-            byte[] bytes = FileUtils.toByteArray(is);
-            parcel.unmarshall(bytes, 0, bytes.length);
-            parcel.setDataPosition(0);
+    private AccountScope captureCallerScope(int userId) {
+        if (!mCompositeStoreReady || mCompositeAccountStore == null) {
+            throw new IllegalStateException("Composite AccountManager store is unavailable");
+        }
+        return AccountScopeResolver.captureForVirtualCaller(userId);
+    }
 
-            HashMap<Integer, BUserAccounts> accountsMap = parcel.readHashMap(BUserAccounts.class.getClassLoader());
-            if (accountsMap == null)
-                return;
-            synchronized (mUserAccountsMap) {
-                mUserAccountsMap.clear();
-                for (Integer key : accountsMap.keySet()) {
-                    mUserAccountsMap.put(key, accountsMap.get(key));
-                }
+    private BUserAccounts getUserAccounts(AccountScope scope) {
+        if (scope == null || !mCompositeStoreReady || mCompositeAccountStore == null) {
+            throw new SecurityException("No valid composite AccountScope");
+        }
+        if (!AccountScopeResolver.isCurrent(scope)) {
+            throw new SecurityException("AccountScope is stale or no longer ACTIVE");
+        }
+        synchronized (mScopedAccountsLock) {
+            BUserAccounts accounts = mScopedUserAccountsMap.get(scope.key);
+            if (accounts == null) {
+                accounts = new BUserAccounts();
+                accounts.userId = scope.key.virtualUserId;
+                mScopedUserAccountsMap.put(scope.key, accounts);
+            } else if (accounts.userId != scope.key.virtualUserId) {
+                throw new IllegalStateException("Composite AccountScope userId mismatch");
             }
-        } catch (Exception e) {
-            e.printStackTrace();
-        } finally {
-            parcel.recycle();
-            CloseUtils.close(is);
+            return accounts;
         }
     }
 
+    /**
+     * Persists a snapshot of the new composite namespace only. The method
+     * never opens or writes legacy accounts.conf. Callers that mutate a
+     * BUserAccounts object must hold mCompositeTransactionLock around the
+     * mutation and this commit so a failed write can restore the prior commit.
+     */
     private void saveAllAccounts() {
-        synchronized (mUserAccountsMap) {
-            Parcel parcel = Parcel.obtain();
-            AtomicFile atomicFile = new AtomicFile(BEnvironment.getAccountsConf());
-            FileOutputStream fileOutputStream = null;
+        synchronized (mCompositeTransactionLock) {
+            if (!mCompositeStoreReady || mCompositeAccountStore == null) {
+                throw new IllegalStateException("Composite AccountManager store is unavailable");
+            }
+            Map<AccountScopeKey, BUserAccounts> snapshot = new HashMap<>();
+            synchronized (mScopedAccountsLock) {
+                snapshot.putAll(mScopedUserAccountsMap);
+            }
             try {
-                parcel.writeMap(mUserAccountsMap);
+                mCompositeAccountStore.saveAll(snapshot);
+            } catch (IOException writeFailure) {
                 try {
-                    fileOutputStream = atomicFile.startWrite();
-                    FileUtils.writeParcelToOutput(parcel, fileOutputStream);
-                    atomicFile.finishWrite(fileOutputStream);
-                } catch (IOException e) {
-                    e.printStackTrace();
-                    atomicFile.failWrite(fileOutputStream);
-                } finally {
-                    CloseUtils.close(fileOutputStream);
+                    Map<AccountScopeKey, BUserAccounts> committed =
+                            mCompositeAccountStore.loadAll();
+                    synchronized (mScopedAccountsLock) {
+                        mScopedUserAccountsMap.clear();
+                        mScopedUserAccountsMap.putAll(committed);
+                    }
+                } catch (IOException restoreFailure) {
+                    writeFailure.addSuppressed(restoreFailure);
+                    mCompositeStoreReady = false;
                 }
-            } finally {
-                parcel.recycle();
+                throw new IllegalStateException(
+                        "Composite AccountManager commit failed; mutation was not committed",
+                        writeFailure);
             }
         }
     }

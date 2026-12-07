@@ -195,3 +195,75 @@ inconsistency; it was not silently rewritten.
 - Stage 9.10 AccountManager source and AIDL remain unchanged; Stage 9.10 Phase A
   remains IN PROGRESS and 0/37 synthetic tests have run.
 - Stage 9.44 coordinator remains NOT STARTED; T1-T100 remain 0 executed.
+
+
+12. C0 VERIFICATION — LATEST GREEN CHECKPOINT (2026-12-07)
+Exact tested source head:
+- Commit: 27a61f636f57ca40cdb4536144749f52ca2cf20e
+- Workflow run: 47787740956
+- Job: isolated-debug-build-and-unit-tests
+- Job conclusion: SUCCESS
+- Gradle result: BUILD SUCCESSFUL in 2m 21s
+- Generated/worktree cleanliness check: SUCCESS
+
+Verified Gradle tasks on the tested head:
+- :Bcore:testDebugUnitTest — SUCCESS
+- :Bcore:assembleDebug — SUCCESS
+- :app:assembleDebug — SUCCESS
+- :app:assembleDebugAndroidTest — SUCCESS (test APK compile/package; not an emulator execution)
+- :black-reflection:assemble — SUCCESS
+- :compiler:assemble — SUCCESS
+- Git worktree check — SUCCESS (no generated or uncommitted source changes)
+
+Executed JVM test methods:
+- UserRegistryStoreTest — 14 tests; suite passed.
+- ParcelableContractRobolectricTest — 4 tests on Robolectric API 35; suite passed.
+- Total Bcore JVM tests on this head: 18; no failing test.
+- RegistryParcelableInstrumentationTest — 4 Android instrumentation methods compiled into the test APK; this particular instrumentation class was not run on a physical/emulated device. Equivalent Parcel field-order, typed-list and deletion-result round-trip/status assertions are executed by the 4 passing Robolectric tests above.
+
+C0 source checks:
+- Legacy BUserInfo.java and BUserStatus.java blobs unchanged from base:
+  BUserInfo.java 1e1757361b1de6d083c58a0a9e7a5df71379fde7
+  BUserStatus.java cda5c59af049ac424dc3a1c5cee7b21325568d8a
+- IBUserManagerService.aidl service methods unchanged from base; no C1 allocator API.
+- BUserManager.java and BlackBoxCore.java public user-creation APIs unchanged from base.
+- BPackageManagerService.java installer path unchanged from base.
+- Legacy numeric-only accounts.conf untouched.
+- Registry migration reconciles later legacy IDs above the previously persisted high-water mark, independent of HashSet order; directory-only evidence burns IDs without creating ACTIVE records. Missing IDs at/below high-water are never reopened.
+- BUserManagerService loads legacy file data before acquiring map locks and publishes the loaded snapshot under the established mUserLock -> mUsers order. No file I/O or package/Binder operation was added beneath those locks.
+
+C0 acceptance mapping:
+- T01: legacy BUserInfo Parcel field order, ENABLE/DISABLE ordinals and user.conf typed-list fixture — Robolectric PASS.
+- T02: registry and deletion-journal restart/round-trip — JUnit PASS.
+- T03: concurrent allocators across independent store instances — JUnit PASS.
+- T04: crash after reservation burns ID — JUnit PASS.
+- T05: persistence failure does not consume/return ID — JUnit PASS.
+- T06: legacy user.conf IDs and numeric directory evidence migration/reconciliation — JUnit PASS.
+- T07: unrecoverable pre-migration erased-ID limitation documented — PASS (documented).
+- T08: bad magic, version, checksum, truncation and lifecycle code fail closed — JUnit PASS.
+- T09: legal/illegal lifecycle transitions and terminal ID non-reuse — JUnit PASS.
+- T10: deletion operation ID monotonicity/idempotency/restart — JUnit PASS.
+- T12: BUserDeletionResult frozen Parcel field order, round-trip and invalid status rejection — Robolectric PASS.
+- T13: lock/I/O discipline — source review PASS.
+- T14: no implicit userId 0 protection — source and ID-0 tests PASS.
+- T16: affected module build and test APK compile — CI PASS.
+- C1 runtime admission, UI canonical-ID migration and install path remain intentionally outside C0; do not mark C1 T11/T15 complete.
+
+C0 STATUS: VERIFIED on commit 27a61f636f57ca40cdb4536144749f52ca2cf20e for the scoped C0 implementation and 18 executed JVM tests. Physical-device validation is not part of this C0 verification and remains NOT RUN.
+
+13. NEXT PHASE — C1 (AUTHORIZED, NOT YET IMPLEMENTED)
+C1 may begin only on this same isolated branch, after updating the C1 execution checklist:
+- Add allocator-backed createUserWithNextId AIDL/wrapper/BlackBoxCore API.
+- Strict explicit-ID admission using the durable UserRegistryStore; reject negative IDs, USER_NULL and retired/recycled IDs. Preserve USER_ALL only as the existing system package-install selector, never as a virtual-user identity.
+- Refactor BUserManagerService user.conf writes to snapshot under mUserLock -> mUsers, persist outside locks, propagate failure, and promote PROVISIONING -> ACTIVE only after durable user.conf success.
+- Refactor BPackageManagerService install path so APK/archive/ABI preflight happens before allocation, user provisioning/admission occurs before mInstallLock, and the locked path validates ACTIVE. The existing USER_ALL system preinstall path must not create userId -1.
+- Replace MainActivity/ViewPager page-index and userList.size placeholders with canonical userId routing. APK import callbacks must locate the fragment by userId, never by fragmentList[userId] or currentItem.
+- Remove AppsRepository.scanUser() recursive deletion and all normal-flow automatic calls to legacy deleteUser().
+- Add synthetic tests for ID admission, user.conf persistence failure, userId/page-index non-equivalence, install preflight and USER_ALL handling.
+- C1 is NOT STARTED at this checkpoint; the current branch still has the original AIDL/wrappers/installer/UI behavior.
+
+14. REPOSITORY SAFETY AFTER C0
+- The documentation-only execution record and workflow path filter are isolated-branch changes.
+- Branch remains based on Fork main 89b59836c66f173756a4ae258cf379a957649820, behind=0.
+- Upstream, Fork main, VeyraVault main and PR #4 remain untouched.
+- PR #4 remains OPEN / DRAFT / UNMERGED.

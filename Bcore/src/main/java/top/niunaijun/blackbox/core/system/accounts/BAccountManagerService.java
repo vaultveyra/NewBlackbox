@@ -709,28 +709,51 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
     }
 
     @Override
-    public void updateCredentials(IAccountManagerResponse response, Account account, String authTokenType, boolean expectActivityLaunch, Bundle loginOptions, int userId) throws RemoteException {
+    public void updateCredentials(IAccountManagerResponse response, Account account,
+                                   String authTokenType, boolean expectActivityLaunch,
+                                   Bundle loginOptions, int userId) throws RemoteException {
         if (response == null) throw new IllegalArgumentException("response is null");
         if (account == null) throw new IllegalArgumentException("account is null");
-        AccountScope scope = captureCallerScope(userId);
-        BUserAccounts accounts = getUserAccounts(scope);
+
+        // Capture the caller before clearing Binder identity for authenticator binding.
+        final AccountScope scope = captureCallerScope(userId);
+        final BUserAccounts accounts = getUserAccounts(scope);
+        final Bundle trustedOptions = loginOptions == null
+                ? new Bundle() : new Bundle(loginOptions);
+        final String suppliedPackage =
+                trustedOptions.getString(AccountManager.KEY_ANDROID_PACKAGE_NAME);
+        if (suppliedPackage != null
+                && !scope.key.virtualPackageName.equals(suppliedPackage)) {
+            throw new SecurityException(
+                    "Caller package in update options does not match Binder identity");
+        }
+        trustedOptions.putString(
+                AccountManager.KEY_ANDROID_PACKAGE_NAME, scope.key.virtualPackageName);
+        trustedOptions.putInt(
+                AccountManager.KEY_CALLER_UID, scope.processSnapshot.callingUid);
+        trustedOptions.putInt(
+                AccountManager.KEY_CALLER_PID, scope.processSnapshot.callingPid);
+
         long identityToken = clearCallingIdentity();
-        new Session(accounts, response, account.type, expectActivityLaunch,
-                true , account.name,
-                false , true ) {
-            @Override
-            public void run() throws RemoteException {
-                mAuthenticator.updateCredentials(this, account, authTokenType, loginOptions);
-            }
-            @Override
-            protected String toDebugString(long now) {
-                if (loginOptions != null) loginOptions.keySet();
-                return super.toDebugString(now) + ", updateCredentials"
-                        + ", " + account.toString()
-                        + ", authTokenType " + authTokenType
-                        + ", loginOptions " + loginOptions;
-            }
-        }.bind();
+        try {
+            new Session(scope, accounts, response, account.type, expectActivityLaunch,
+                    true, account.name, false, true) {
+                @Override
+                public void run() throws RemoteException {
+                    mAuthenticator.updateCredentials(
+                            this, account, authTokenType, trustedOptions);
+                }
+
+                @Override
+                protected String toDebugString(long now) {
+                    return super.toDebugString(now) + ", updateCredentials"
+                            + ", " + account
+                            + ", authTokenType " + authTokenType;
+                }
+            }.bind();
+        } finally {
+            restoreCallingIdentity(identityToken);
+        }
     }
 
     @Override

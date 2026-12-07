@@ -342,11 +342,15 @@ public final class UserRegistryStore {
     public boolean markDeletionRetryable(int userId, long operationId,
                                          int completedStage, String errorCode,
                                          List<String> failedComponents) throws IOException {
-        validateBoundedString(errorCode, MAX_ERROR_CODE_BYTES, true);
+        validateBoundedString(errorCode, MAX_ERROR_CODE_BYTES, false);
+        if (errorCode.isEmpty()) {
+            throw new IllegalArgumentException("errorCode must not be empty");
+        }
         validateFailedComponents(failedComponents);
         if (completedStage < BUserDeletionResult.STAGE_NONE
-                || completedStage > BUserDeletionResult.STAGE_VERIFIED) {
-            throw new IllegalArgumentException("invalid completed deletion stage");
+                || completedStage >= BUserDeletionResult.STAGE_VERIFIED) {
+            throw new IllegalArgumentException(
+                    "retryable deletion cannot claim VERIFIED completion");
         }
         synchronized (mLock) {
             State state = refreshLocked();

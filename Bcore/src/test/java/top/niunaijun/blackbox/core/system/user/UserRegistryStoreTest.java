@@ -1,0 +1,288 @@
+package top.niunaijun.blackbox.core.system.user;
+
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.Assert.*;
+
+public class UserRegistryStoreTest {
+    @Rule
+    public TemporaryFolder temporaryFolder = new TemporaryFolder();
+
+    private File registryFile(String name) {
+        return new File(temporaryFolder.getRoot(), name);
+    }
+
+    @Test
+    public void migrationSeedsHighWaterAndOnlyPromotesVerifiedLegacyUsers() throws Exception {
+        File file = registryFile("registry-migration.bin");
+        UserRegistryStore store = new UserRegistryStore(file);
+        store.loadOrMigrate(Arrays.asList(0, 3, 7), Arrays.asList(2, 9));
+
+        assertEquals(9, store.getHighWaterUserId());
+        assertTrue(store.isUserActive(0));
+        assertTrue(store.isUserActive(3));
+        assertTrue(store.isUserActive(7));
+        assertFalse(store.isUserActive(2));
+        assertFalse(store.isUserActive(9));
+        assertEquals(UserRegistryStore.ADMISSION_REJECTED,
+                store.reserveExplicitUserId(8));
+        assertEquals(10, store.reserveNextUserId());
+    }
+
+    @Test
+    public void allocatorIsMonotonicAcrossRegistryReload() throws Exception {
+        File file = registryFile("registry-reload.bin");
+        UserRegistryStore first = new UserRegistryStore(file);
+        first.loadOrMigrate(Collections.<Integer>emptyList(),
+                Collections.<Integer>emptyList());
+        assertEquals(0, first.reserveNextUserId());
+        assertEquals(1, first.reserveNextUserId());
+
+        UserRegistryStore afterRestart = new UserRegistryStore(file);
+        afterRestart.loadOrMigrate(Collections.<Integer>emptyList(),
+                Collections.<Integer>emptyList());
+        assertEquals(1, afterRestart.getHighWaterUserId());
+        assertEquals(2, afterRestart.reserveNextUserId());
+    }
+
+    @Test
+    public void explicitAdmissionCannotFillConsumedGapOrReuseId() throws Exception {
+        UserRegistryStore store = new UserRegistryStore(registryFile("registry-explicit.bin"));
+        store.loadOrMigrate(Arrays.asList(0, 4), Collections.<Integer>emptyList());
+
+        assertEquals(UserRegistryStore.ADMISSION_REJECTED,
+                store.reserveExplicitUserId(2));
+        assertEquals(UserRegistryStore.ADMISSION_RESERVED,
+                store.reserveExplicitUserId(5));
+        assertTrue(store.markUserActive(5));
+        assertEquals(UserRegistryStore.ADMISSION_ALREADY_ACTIVE,
+                store.reserveExplicitUserId(5));
+        assertEquals(UserRegistryStore.ADMISSION_REJECTED,
+                store.reserveExplicitUserId(-1));
+        assertEquals(5, store.getHighWaterUserId());
+    }
+
+    @Test
+    public void provisioningIsPromotedOnlyWhenExactLegacyRecordExists() throws Exception {
+        File file = registryFile("registry-provisioning.bin");
+        UserRegistryStore first = new UserRegistryStore(file);
+        first.loadOrMigrate(Collections.<Integer>emptyList(),
+                Collections.<Integer>emptyList());
+        assertEquals(UserRegistryStore.ADMISSION_RESERVED,
+                first.reserveExplicitUserId(6));
+
+        UserRegistryStore restarted = new UserRegistryStore(file);
+        restarted.loadOrMigrate(Arrays.asList(6), Collections.<Integer>emptyList());
+        assertTrue(restarted.isUserActive(6));
+        assertEquals(UserRegistryStore.ADMISSION_ALREADY_ACTIVE,
+                restarted.reserveExplicitUserId(6));
+    }
+
+    @Test
+    public void failedAtomicCommitDoesNotReturnOrConsumeAnId() throws Exception {
+        FaultStorage storage = new FaultStorage();
+        UserRegistryStore store = new UserRegistryStore(
+                registryFile("registry-fault.bin"), storage);
+        store.loadOrMigrate(Collections.<Integer>emptyList(),
+                Collections.<Integer>emptyList());
+
+        storage.failNextWrite = true;
+        try {
+            store.reserveNextUserId();
+            fail("expected persistence failure");
+        } catch (IOException expected) {
+            // Expected: reservation must not be exposed as successful.
+        }
+        assertEquals(-1, store.getHighWaterUserId());
+        assertNull(store.getRecord(0));
+        assertEquals(0, store.reserveNextUserId());
+    }
+
+    @Test
+    public void checksumCorruptionFailsClosedInsteadOfReseeding() throws Exception {
+        File file = registryFile("registry-corrupt.bin");
+        UserRegistryStore store = new UserRegistryStore(file);
+        store.loadOrMigrate(Arrays.asList(0, 5), Collections.<Integer>emptyList());
+
+        byte[] bytes = readFile(file);
+        bytes[bytes.length - 1] ^= 0x01;
+        writeFile(file, bytes);
+
+        UserRegistryStore restarted = new UserRegistryStore(file);
+        try {
+            restarted.loadOrMigrate(Arrays.asList(0, 5, 12),
+                    Collections.<Integer>emptyList());
+            fail("corrupt registry must not be reset or reseeded");
+        } catch (IOException expected) {
+            // Expected fail-closed behavior.
+        }
+    }
+
+    @Test
+    public void unknownSchemaVersionFailsClosed() throws Exception {
+        File file = registryFile("registry-version.bin");
+        UserRegistryStore store = new UserRegistryStore(file);
+        store.loadOrMigrate(Collections.<Integer>emptyList(),
+                Collections.<Integer>emptyList());
+
+        byte[] bytes = readFile(file);
+        bytes[7] = 2; // The low byte of the schema-version integer.
+        writeFile(file, bytes);
+
+        try {
+            new UserRegistryStore(file).loadOrMigrate(
+                    Collections.<Integer>emptyList(),
+                    Collections.<Integer>emptyList());
+            fail("unknown schema version must be rejected");
+        } catch (IOException expected) {
+            // Expected fail-closed behavior.
+        }
+    }
+
+    @Test
+    public void deletionJournalIsIdempotentAndRequiresVerifiedStage() throws Exception {
+        File file = registryFile("registry-deletion.bin");
+        UserRegistryStore store = new UserRegistryStore(file);
+        store.loadOrMigrate(Arrays.asList(4), Collections.<Integer>emptyList());
+
+        UserRegistryStore.DeletionOperation started = store.beginDeletion(4);
+        assertEquals(UserRegistryStore.DELETE_STARTED, started.result);
+        assertTrue(started.operationId > 0L);
+        assertEquals(BUserDeletionResult.STAGE_IDENTITY_RESERVED,
+                started.completedStage);
+
+        UserRegistryStore.DeletionOperation repeated = store.beginDeletion(4);
+        assertEquals(UserRegistryStore.DELETE_IN_PROGRESS, repeated.result);
+        assertEquals(started.operationId, repeated.operationId);
+
+        assertTrue(store.updateDeletionProgress(4, started.operationId,
+                BUserDeletionResult.STAGE_PROCESSES_STOPPED));
+        assertFalse(store.markDeletedAfterVerification(4, started.operationId));
+        assertTrue(store.markDeletionRetryable(4, started.operationId,
+                BUserDeletionResult.STAGE_PROCESSES_STOPPED,
+                "PROCESS_STOP_INCOMPLETE", Arrays.asList("activity-service")));
+
+        UserRegistryStore restarted = new UserRegistryStore(file);
+        restarted.loadOrMigrate(Arrays.asList(4), Collections.<Integer>emptyList());
+        UserRegistryStore.DeletionOperation resumed = restarted.beginDeletion(4);
+        assertEquals(UserRegistryStore.DELETE_STARTED, resumed.result);
+        assertEquals(started.operationId, resumed.operationId);
+        assertTrue(restarted.updateDeletionProgress(4, started.operationId,
+                BUserDeletionResult.STAGE_VERIFIED));
+        assertTrue(restarted.markDeletedAfterVerification(4, started.operationId));
+        assertFalse(restarted.isUserActive(4));
+        assertEquals(BUserLifecycleState.DELETED,
+                restarted.getRecord(4).lifecycleCode);
+    }
+
+    @Test
+    public void concurrentIndependentStoreInstancesNeverReturnDuplicateIds() throws Exception {
+        File file = registryFile("registry-concurrent.bin");
+        UserRegistryStore bootstrap = new UserRegistryStore(file);
+        bootstrap.loadOrMigrate(Collections.<Integer>emptyList(),
+                Collections.<Integer>emptyList());
+
+        int workers = 8;
+        int perWorker = 20;
+        ExecutorService executor = Executors.newFixedThreadPool(workers);
+        CountDownLatch ready = new CountDownLatch(workers);
+        CountDownLatch start = new CountDownLatch(1);
+        Set<Integer> ids = ConcurrentHashMap.newKeySet();
+        ArrayList<Future<?>> futures = new ArrayList<>();
+
+        try {
+            for (int i = 0; i < workers; i++) {
+                futures.add(executor.submit(() -> {
+                    UserRegistryStore independent =
+                            new UserRegistryStore(file);
+                    independent.loadOrMigrate(Collections.<Integer>emptyList(),
+                            Collections.<Integer>emptyList());
+                    ready.countDown();
+                    if (!start.await(10, TimeUnit.SECONDS)) {
+                        throw new AssertionError("start barrier timed out");
+                    }
+                    for (int n = 0; n < perWorker; n++) {
+                        int id = independent.reserveNextUserId();
+                        if (!ids.add(id)) {
+                            throw new AssertionError("duplicate ID " + id);
+                        }
+                    }
+                    return null;
+                }));
+            }
+            assertTrue(ready.await(10, TimeUnit.SECONDS));
+            start.countDown();
+            for (Future<?> future : futures) {
+                future.get(60, TimeUnit.SECONDS);
+            }
+        } finally {
+            executor.shutdownNow();
+        }
+
+        assertEquals(workers * perWorker, ids.size());
+        UserRegistryStore after = new UserRegistryStore(file);
+        after.loadOrMigrate(Collections.<Integer>emptyList(),
+                Collections.<Integer>emptyList());
+        assertEquals(workers * perWorker - 1, after.getHighWaterUserId());
+    }
+
+    private static byte[] readFile(File file) throws IOException {
+        try (FileInputStream input = new FileInputStream(file)) {
+            byte[] data = new byte[(int) file.length()];
+            int offset = 0;
+            while (offset < data.length) {
+                int count = input.read(data, offset, data.length - offset);
+                if (count < 0) {
+                    break;
+                }
+                offset += count;
+            }
+            if (offset != data.length) {
+                throw new IOException("unexpected short registry read");
+            }
+            return data;
+        }
+    }
+
+    private static void writeFile(File file, byte[] bytes) throws IOException {
+        try (FileOutputStream output = new FileOutputStream(file)) {
+            output.write(bytes);
+            output.flush();
+        }
+    }
+
+    private static final class FaultStorage implements UserRegistryStore.Storage {
+        byte[] data;
+        boolean failNextWrite;
+
+        @Override
+        public byte[] read(File file) {
+            return data == null ? null : data.clone();
+        }
+
+        @Override
+        public void writeAtomically(File file, byte[] bytes) throws IOException {
+            if (failNextWrite) {
+                failNextWrite = false;
+                throw new IOException("synthetic atomic commit failure");
+            }
+            data = bytes.clone();
+        }
+    }
+}

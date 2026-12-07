@@ -1676,3 +1676,131 @@ Acceptance disposition:
   account/session/token or device-private data was accessed or changed.
 
 END EXTENDED JOB OWNER STORE CI VERIFIED CHECKPOINT
+
+
+----------------------------------------------------------------------
+9.U JOBS SERVICE / HOST SCHEDULER / COLD CALLBACK INTEGRATION FREEZE
+----------------------------------------------------------------------
+
+Read-only source audit at Engine source 859650c2b68cac29b0b4aadcdf6b7e4d2eb44e37 (2026-12-07):
+
+A. Exact virtual identity is not enforced by the current in-memory manager:
+- BJobManagerService.schedule resolves the target ServiceInfo for userId, then
+  starts/finds a ProcessRecord and calls scheduleJob.
+- mJobRecords is keyed by formatKey(processName, originalJobId), which omits
+  virtualUserId and packageName even though the Binder APIs receive userId.
+- queryJobRecord accepts userId but the current lookup does not use it.
+- JobRecord carries JobInfo and ServiceInfo but no explicit immutable owner key.
+- The manager's HashMap has no explicit concurrency synchronization.
+- If service resolution returns null, schedule currently returns the original
+  JobInfo rather than a fail-closed failure result.
+
+B. Current schedule/cancel hooks can escape the virtual namespace:
+- IJobServiceProxy.Schedule falls back to invoking the original host method
+  when BJobManager schedule fails or throws.
+- IJobServiceProxy.Enqueue has equivalent raw-host fallback paths and also
+  passes through unsupported/non-JobInfo shapes.
+- IJobServiceProxy.Cancel may invoke the original host cancel with the
+  untranslated input when manager lookup fails/throws.
+- IJobServiceProxy.CancelAll calls the original host cancelAll after invoking
+  the virtual manager path. The current service cancelAll loop does not perform
+  a host cancel and contains no completed removal operation.
+- Current BJobManagerService.cancel returns the supplied virtual jobId without
+  a host ID translation; it does not cancel a host pending Job.
+
+C. Callback bootstrap is not restart-safe:
+- AppJobServiceDispatcher currently locates JobRecord from the current
+  processName and params.getJobId(), then creates the target JobService.
+- The current path has no durable reverse hostJobId -> exact virtual owner
+  lookup, no process-incarnation/slot-generation validation and no cold
+  callback bootstrap contract.
+- A callback delivered to a newly started :pN process cannot assume that
+  BActivityThread AppConfig for the intended virtual package/process/user is
+  already populated.
+- The durable JobOwnerStore currently stores owner identity, hostJobId,
+  proxyBpid, slotLeaseGeneration and lifecycle state only. It does not persist
+  the full JobInfo/ServiceInfo callback metadata or JobWorkItem payload.
+  A separate, versioned, bounded, lossless callback metadata representation
+  and parcel/JobParameters adaptation contract must be designed before cold
+  callbacks can be correct.
+
+D. Proxy process slots are not pinned to durable pending Jobs:
+- BProcessManagerService.getUsingBPidL derives occupied bpids only from
+  currently running host processes.
+- A process can die while its host Job is still pending; without a durable
+  reserved-bpid snapshot, another Clone/process may be assigned the same
+  ProxyJobService :pN slot.
+- ProcessManager already performs allocation under mProcessLock. Integration
+  must consult only a prepublished immutable in-memory reserved-bpid snapshot
+  there; no disk I/O or JobOwnerStore lock is allowed under mProcessLock.
+
+E. Service startup ordering supports a safe owner-service design:
+- BlackBoxSystem.startup registers BJobManagerService before
+  BProcessManagerService and calls systemReady in registration order.
+- The intended design is one authoritative system-process owner for
+  JobOwnerStore, fully loaded and validated in BJobManagerService.systemReady
+  before ProcessManager can allocate a proxy slot.
+- Proxy :pN processes and callback/UI code must never open JobOwnerStore
+  directly; requests route through the authoritative service. Service identity
+  or readiness ambiguity fails closed.
+
+Mandatory design/implementation gates before production JobScheduler use:
+1. Replace all in-memory and Binder lookup identities with the exact tuple:
+   (virtualUserId, packageName, processName, originalJobId). Package identity
+   must be validated against resolved ServiceInfo and caller identity.
+2. Make Schedule/Enqueue fail closed. No error, unresolved service, unavailable
+   system owner, unsupported API shape or callback ambiguity may fall through
+   to raw host JobScheduler invocation.
+3. Define a lossless, bounded, versioned representation for callback metadata.
+   Explicitly cover JobInfo extras/configuration, ServiceInfo resolution,
+   JobParameters original-ID adaptation, work-item enqueue/dequeue/completion,
+   retries, stop reasons and process restart. Do not silently drop unsupported
+   JobInfo fields or WorkItem payload.
+4. Keep two-phase lifecycle: persist RESERVED before host scheduling; verify
+   exact pending host ID + ProxyJobService component before ACTIVE; cancellation
+   remains CANCEL_PENDING until host absence is independently read back.
+   Unknown host state keeps the ID and bpid reservation.
+5. Cancel exact translated host IDs only. cancelAll enumerates and cancels only
+   entries for one exact virtual owner. Never invoke host-wide cancelAll for a
+   virtual Clone.
+6. On callback, reverse-resolve hostJobId from the authoritative ledger,
+   validate exact owner + bpid lease generation, bootstrap the exact
+   virtual process/Application before invoking the target JobService, and
+   refuse an already initialized :pN process owned by a different identity.
+7. ProcessManager reads only the immutable reserved-bpid snapshot published
+   after durable owner-service initialization/commit. Owner-service outage or
+   corrupt ledger blocks new scheduling and bpid reuse.
+8. Audit every host-package/native JobScheduler callsite and establish exclusive
+   ownership of the reserved host ID range. A point-in-time empty pending list
+   is not proof against concurrent native scheduling.
+9. Keep JobWorkItem enqueue support disabled/fail-closed until its complete
+   ID mapping and delivery semantics are implemented and covered. Do not claim
+   basic Schedule support as full JobScheduler/WorkManager support.
+
+New acceptance IDs:
+- JOB-ID-IDENTITY-01: no cross-user/package/process/original-ID lookup collision.
+- JOB-HOST-FAILCLOSED-01: every manager/host failure path avoids raw JobInfo
+  schedule/enqueue/cancel fallback.
+- JOB-CANCEL-SCOPE-01: exact owner cancellation cannot affect sibling/native
+  host jobs; cancelAll is per exact virtual owner.
+- JOB-CALLBACK-RESTORE-01: service/metadata can be reconstructed after owner
+  and proxy process death without losing supported JobInfo fields.
+- JOB-CALLBACK-OWNER-01: hostJobId maps to one exact owner and slot generation;
+  cold callback starts only that owner, or fails closed.
+- JOB-WORKITEM-01: enqueue/dequeue/complete/retry preserves WorkItem payload
+  and delivery semantics, otherwise API is explicitly unsupported.
+- JOB-PROXY-SLOT-01: pending Job keeps its proxy bpid reserved after process
+  death and through system-service restart.
+- JOB-HOST-NAMESPACE-01: reserved ID range is exclusive against all audited
+  host/native callsites and concurrent first-party allocators.
+
+Current disposition:
+- Store-only milestone: CI VERIFIED on exact code/test SHA
+  37668370612e5505a8b90a7973f70cb6fd8ea3bf (run 47903281488 attempt 2).
+- Integration source findings above are confirmed by read-only audit, not fixed.
+- No JobScheduler integration or C2.3 Jobs teardown is approved until the
+  gates above are converted into staged implementation specs and tests.
+- No real Host or virtual Job, Clone, account/session/token or private device
+  data was queried or changed.
+
+END JOB SERVICE / CALLBACK INTEGRATION FREEZE

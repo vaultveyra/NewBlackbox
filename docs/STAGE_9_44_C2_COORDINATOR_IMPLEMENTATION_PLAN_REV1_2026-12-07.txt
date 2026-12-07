@@ -1424,3 +1424,55 @@ Additional synthetic acceptance:
   PackageManager or host JobScheduler operations.
 
 END HOST JOB ID NAMESPACE / LOCK-ORDER BARRIER
+
+
+----------------------------------------------------------------------
+9.R.1 JOB OWNER LEDGER STORE-ONLY IMPLEMENTATION — CI GREEN
+----------------------------------------------------------------------
+
+Exact tested source head:
+537626b11c16683dd4d44631b4e0a33e2900611e
+
+Implemented source:
+- BEnvironment.getJobOwnerRegistryConf() defines the independent
+  system/job-owner-registry.bin path.
+- JobOwnerStore implements versioned binary persistence with AndroidX
+  AtomicFile, CRC32, bounded records/identity strings, strict schema/state
+  validation, duplicate owner/host ID rejection, exact bpid lease invariants,
+  monotonic host ID and slot generation counters, injected Storage and
+  independent byte-for-byte readback after every commit.
+- JobOwnerStoreTest contains 11 synthetic Robolectric test methods for
+  cross-user same-original-ID separation, exact bpid ownership, shared lease
+  generation, release only after final verified absence, external host ID
+  collision skipping, schedule/cancel transitions, write fault preservation,
+  readback failure, exact-user purge/sibling preservation, restart round-trip,
+  corruption handling, duplicate owner and input validation.
+
+Exact-head CI:
+- Workflow run 47899419978 / run number 147 / attempt 1.
+- Job 146910816095 completed SUCCESS.
+- :Bcore:testDebugUnitTest, :app:testDebugUnitTest, :Bcore:assembleDebug,
+  :app:assembleDebug, :app:assembleDebugAndroidTest, :black-reflection:assemble
+  and :compiler:assemble all completed successfully.
+- BUILD SUCCESSFUL in 2m 27s.
+- Clean-worktree assertion succeeded.
+- No workflow test report / artifact was uploaded; therefore report-derived
+  exact test execution counts are unavailable. The 11 test methods are source
+  inventory, not asserted execution counts.
+
+Acceptance boundary:
+- Store-level JOB-STORE-01..05, 07..11 have synthetic assertions represented.
+- JOB-STORE-06 is PARTIAL until a deliberately corrupted duplicate-host-ID
+  fixture is added; the code rejects duplicate host IDs during decode and the
+  API rejects a repeated owner key, but both persisted duplicate-key cases
+  are not yet independently asserted.
+- JOB-STORE-12 is PARTIAL until string-size boundary and slot-generation
+  exhaustion tests are added.
+- This is NOT a JobScheduler integration or C2.3 Jobs teardown implementation.
+  BJobManagerService, ProcessManager bpid allocation, proxy service callbacks,
+  IJobServiceProxy schedule/cancel/cancelAll, host pending-job readback and
+  coordinator hook remain unchanged / NOT IMPLEMENTED.
+- No real scheduled Job, host pending job, Clone or device runtime was read or
+  altered.
+
+END JOB OWNER LEDGER STORE GREEN CHECKPOINT

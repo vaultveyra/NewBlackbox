@@ -325,7 +325,13 @@ public class BUserManagerService extends IBUserManagerService.Stub implements IS
                 }
                 HashSet<Integer> seen = new HashSet<>();
                 for (BUserInfo info : read) {
-                    if (info == null || info.id < 0 || !seen.add(info.id)) {
+                    // Older builds could persist USER_ALL as a BUserInfo
+                    // while installing system packages. Preserve that legacy
+                    // record in user.conf, but never expose it as a virtual
+                    // profile or migrate it into UserRegistryStore.
+                    if (info == null
+                            || (info.id < 0 && info.id != BUserHandle.USER_ALL)
+                            || !seen.add(info.id)) {
                         throw new IOException("user.conf contains an invalid or duplicate user ID");
                     }
                     loaded.add(info);

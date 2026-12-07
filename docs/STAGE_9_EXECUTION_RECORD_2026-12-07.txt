@@ -2,156 +2,170 @@ NEWBLACKBOX — STAGE 9 EXECUTION RECORD
 Date: 2026-12-07
 Repository: vaultveyra/NewBlackbox
 Execution branch: veyra/stage-9-10-9-44-implementation
-Base ref: main
-Base commit: 89b59836c66f173756a4ae258cf379a957649820
+Approved base ref: main
+Approved base SHA: 89b59836c66f173756a4ae258cf379a957649820
 
 1. USER AUTHORIZATION
-The user explicitly approved all three controlling specifications:
+The user explicitly approved:
 - Stage 9.44 — Unified Virtual-User Deletion Implementation Blueprint.
 - Stage 9.45 C0 REV68 — User Registry and Deletion Contract, including Addendum 49.
-- Stage 9.10 REV6 — AccountManager Composite Clone Scope Implementation Specification.
+- Stage 9.10 REV6 — AccountManager Composite Clone Scope Specification.
 
-Approval authorizes implementation on an isolated project-owned Fork branch only. It does not authorize changes to upstream, Fork main, VeyraVault main, PR #4, real user accounts, passwords, userData, authTokens, sessions, Clone records, or device data.
+Authorization is limited to this isolated project-owned Fork branch. It does not authorize upstream/Fork main/VeyraVault main/PR #4 modifications, real user-data inspection or destructive operations, signing, release, upload, deployment or Telegram workflow execution.
 
-2. BRANCH AND REPOSITORY SAFETY
-- Fork main was re-read immediately before branch creation.
-- Repository permissions at execution time included admin=true and push=true.
-- Branch was created from the exact base SHA above.
-- Post-creation compare confirmed the new branch and main were identical (0 ahead / 0 behind).
-- Existing baseline branch history was not cherry-picked.
-- The Stage 9.11 build-only workflow was not copied: its trigger is restricted to the old baseline branch, so copying it unchanged would not run on this implementation branch.
-- Do not modify public upstream ALEX5402/NewBlackbox.
-- Do not modify Fork main.
-- Do not modify VeyraVault main or dependency pointers.
-- PR #4 must remain OPEN / DRAFT / UNMERGED. Its current feature/main divergence must be handled only in a separate reviewed reconciliation task.
-- Never dispatch the Telegram distribution workflow. No signing, release, upload or deployment is authorized here.
+2. REPOSITORY AND BRANCH SAFETY
+- Fork NewBlackbox main was re-read immediately before branch creation.
+- Permissions at that time: admin=true, push=true, pull=true.
+- Branch was created from exact SHA 89b59836c66f173756a4ae258cf379a957649820.
+- Branch was re-compared with main after creation: identical, 0 ahead / 0 behind.
+- Current comparison at the latest code checkpoint: branch ahead of Fork main, behind=0. Only the implementation branch contains the changes listed below.
+- Public upstream ALEX5402/NewBlackbox was not modified.
+- Fork main was not modified.
+- VeyraVault main and dependency pointers were not modified.
+- PR #4 was rechecked: OPEN / DRAFT / UNMERGED, head branch feat/veyra-vault-product-foundation, head SHA deaa915b252468e37f8cd5461fae85d29f48bbd7.
+- PR #4 remains diverged from main (3420 ahead / 2 behind at latest check); no merge, rebase or automatic reconciliation was attempted.
+- Stage 9.11 baseline branch/workflow history was not copied.
+- New CI workflow is branch-scoped and has no artifact upload, signing, release, deploy or Telegram step.
 
-3. NON-NEGOTIABLE DATA PRESERVATION
-AccountManager:
-- New durable ownership key is exactly (virtualPackageName, virtualUserId).
-- Capture trusted Binder PID/UID and an immutable ProcessRecord/process-incarnation snapshot at entry.
-- Carry the captured scope through Session and every asynchronous callback.
-- Do not accept caller-supplied Bundle/package strings as caller identity.
-- Preserve legacy numeric-only accounts.conf byte-for-byte.
-- No automatic migration, copy, split, re-key, owner inference, deletion, fallback inheritance or dual-write for legacy rows.
-- New composite scope must not inherit ambiguous legacy credentials or tokens.
-- Never clear userData while invalidating an authToken.
-- TokenCache lookup, expiry, invalidation and cleanup must use symmetric composite scope predicates.
+3. GOVERNING C0/C1/C2 PHASE BOUNDARY
+The latest authoritative C0 scope is Revision 3 plus Addendum 49 of the exact approved REV68 file. Revision 3 supersedes conflicting earlier draft paragraphs:
+- C0: registry path, versioned atomic store, one-time migration, lifecycle/deletion journal primitives, typed deletion Parcelable and tests, registry bootstrap during BUserManagerService.systemReady().
+- C0 MUST NOT change IBUserManagerService service methods, BUserManager wrappers, BlackBoxCore creation/deletion APIs, createUser(int), install methods, deleteUser(int), app UI IDs or callers.
+- C1: allocator-backed createUserWithNextId AIDL/wrappers, explicit-ID admission runtime integration, user.conf transactional write/promotion, install admission before mInstallLock, canonical UI IDs and removal of automatic app pruning.
+- C2: actual Stage 9.44 deletion coordinator, result-bearing delete method and verified teardown.
+- Addendum 49 is a read-only security audit and does not change this C0/C1/C2 ordering.
+- C0 does not expose deleteUserWithResult and does not wire legacy deleteUser to begin-only journal state.
 
-Virtual-user deletion:
-- An operation for user U must never mutate user V or global state.
-- Persist lifecycle/tombstone state before teardown; fail closed for DELETING/DELETED identities.
-- Preserve user ID retirement and idempotent, resumable failure semantics.
-- Do not report successful deletion unless all required stages and postconditions are confirmed.
-- No destructive test may use a valuable Clone or production account/session data.
+Three C1 changes were briefly made before the Revision 3 phase boundary was rechecked. They were then explicitly reverted from the isolated branch. The current branch’s IBUserManagerService.aidl, BUserManager.java, BlackBoxCore.java and BPackageManagerService.java have the same blobs as the approved base. The current BUserManagerService.java contains only the C0 registry bootstrap/migration work; its legacy createUser/deleteUser service methods remain unchanged. No C1 implementation is present.
 
-4. EXECUTION ORDER AND ACCEPTANCE
-Phase A — Contract freeze:
-- Freeze all USER_MANAGER and ACCOUNT_MANAGER Binder method classes, trusted identity source, user-ID rules, process-generation binding, startup order, store schema and lock order.
-- Confirm all active AIDL declarations are classified once; resolve any source/spec mismatch before code changes.
+4. C0 IMPLEMENTATION ADDED — NOT YET VERIFIED
+Current C0-only change set:
+- Bcore/src/main/java/top/niunaijun/blackbox/core/env/BEnvironment.java:
+  dedicated user-registry.bin path accessor.
+- Bcore/src/main/java/top/niunaijun/blackbox/core/system/user/UserRegistryStore.java:
+  versioned binary registry, AtomicFile storage, header/payload validation, CRC32,
+  bounded record/string limits, monotonic high-water ID, separate lifecycle records,
+  idempotent deletion-operation journal, monotonic operation IDs, timestamps for
+  diagnostics, bounded failure history, fail-closed corrupt/unknown schema handling.
+- Bcore/src/main/java/top/niunaijun/blackbox/core/system/user/BUserLifecycleState.java:
+  explicit persisted lifecycle codes; BUserStatus ordinals untouched.
+- Bcore/src/main/java/top/niunaijun/blackbox/core/system/user/BUserDeletionResult.java
+  and BUserDeletionResult.aidl:
+  fixed status/stage values, frozen Parcel field order and bounds; SUCCESS requires
+  VERIFIED, non-retryable completion and no recorded failure.
+- BUserManagerService.java:
+  reads/validates legacy user.conf into a temporary snapshot without file I/O under
+  user-map locks, scans numeric ID directories, loads/migrates the independent
+  registry during systemReady(), and fails the registry bootstrap closed on errors.
+  Legacy createUser(int) and deleteUser(int) behavior remains unchanged in C0.
+- Bcore/build.gradle:
+  JUnit dependency for isolated store unit tests.
+- New branch-scoped workflow:
+  runs Bcore unit tests, builds Debug modules and assembles the Android instrumentation
+  test APK; signing/artifact upload/release/deploy/Telegram are disabled/absent.
 
-Phase B — AccountManager:
-- Implement immutable trusted AccountScope/process snapshot and consistent PID registry synchronization.
-- Implement a separate versioned composite store and symmetric TokenCache operations.
-- Propagate immutable scope and process incarnation through Session/callbacks.
-- Keep accounts.conf unchanged.
+Data boundary:
+- Existing user.conf Parcel field order and BUserStatus ENABLE=0 / DISABLE=1 remain
+  unchanged.
+- Existing numeric-only accounts.conf is untouched and not read, rewritten, copied,
+  split, re-keyed, migrated, deleted or inherited.
+- No real account, password, userData, authToken, TokenCache entry or Session was
+  accessed.
+- No actual Clone cleanup or device-private data operation was run.
+- Numeric IDs whose user.conf records and all directory traces were already erased
+  before first registry migration cannot be reconstructed; this is logged as a
+  one-time legacy limitation.
+- ID 0 is not automatically protected; no implicit USER_SYSTEM interpretation was
+  added.
 
-Phase C — Registry/deletion:
-- Implement the accepted C0/C1 registry and typed result foundation.
-- Implement the Stage 9.44 deletion coordinator in dependency order, with exact-scope subsystem cleanup and resumable failures.
-- C1-T294..T296 remain blocked unless the documented foreign-Binder possession prerequisite is independently reproduced. Do not bypass negative controls.
+5. TESTS ADDED — EXECUTION STATUS
+Bcore unit test file:
+Bcore/src/test/java/top/niunaijun/blackbox/core/system/user/UserRegistryStoreTest.java
+- 13 synthetic JUnit tests currently authored.
+- Coverage includes migration/high-water, migration idempotency, monotonic allocation,
+  explicit-ID gap/reuse rejection, PROVISIONING recovery, persistence failure,
+  checksum/magic/version/truncation/lifecycle corruption, crash-after-reservation ID
+  burn, deletion journal idempotency, retryable failure metadata, operation-ID
+  sequencing, stage regression and terminal deletion behavior, and eight-way
+  concurrent allocation through independent store instances.
+- These tests use temporary files/fake storage only. They have NOT yet passed CI.
 
-Required validation (all initially OPEN / NOT RUN):
-- 37 Stage 9.10 synthetic AccountManager tests, using fake Binder identities, fake accounts and temporary stores only.
-- Stage 9.44 T1–T100 regression suite, including deterministic concurrency, restart, failure-injection, sibling-preservation and idempotency cases.
-- C0/C1 readiness tests, subject to their explicit prerequisites.
-- Exact-head CI, source readback and API 27/current emulator evidence before marking any work VERIFIED.
-- Physical-device checks, if later authorized by the accepted plan, must use disposable synthetic identities only.
+Android instrumentation file:
+app/src/androidTest/java/top/niunaijun/blackbox/core/system/user/RegistryParcelableInstrumentationTest.java
+- 3 tests authored.
+- Covers legacy BUserInfo field order and BUserStatus ordinals, BUserDeletionResult
+  parcel round-trip and SUCCESS validation.
+- Not yet executed on emulator/device. The latest workflow is configured to compile
+  the Android instrumentation test APK only.
 
-5. RELEASE AND INTEGRATION GATES
-- No VeyraVault Engine dependency-pointer change until Engine implementation and synthetic tests pass; integration is a separate reviewed commit.
-- Stage 9.14 provenance/license/NOTICE remains a separate release blocker.
-- No signed or commercial release while Stage 9.14 is unresolved.
+6. CI EVIDENCE AND CURRENT BLOCKER
+Branch-scoped workflow:
+.github/workflows/veyra-stage-9-isolated-ci.yml
 
-6. CHECKPOINT 1 — AUTHORIZATION / BRANCH
-- Authorization: RECORDED.
-- Isolated branch: CREATED and verified at the approved base SHA.
-- Commit 3356b98fd0fd280e22c9d11b721939f0c717cf65: DOCUMENTATION ONLY.
-- Engine source changes: NOT STARTED.
-- AccountManager synthetic tests: 0 / 37 executed.
-- Stage 9.44 deletion tests: 0 / 100 executed.
-- Emulator/device validation: NOT RUN.
-- Main/upstream/PR #4: untouched by this execution branch operation.
+Two observed runs against commits before the FileInputStream import correction:
+- Run 47784152362 — FAILED at :Bcore:compileDebugUnitTestJavaWithJavac because
+  UserRegistryStoreTest omitted java.io.FileInputStream import.
+- Run 47784554308 — FAILED for the same missing import, because it checked out the
+  earlier commit before the correction.
+- In both logs :Bcore:compileDebugAidl and :Bcore:compileDebugJavaWithJavac had
+  completed successfully before unit-test source compilation failed.
+- The missing import was added in commit cd08394769a5dafb6bcd2c56e98e5d58721d40a3.
+- The latest branch source readback confirms the import is present.
+- A green run for the corrected/latest head has not yet been returned. Therefore
+  no C0 test/build item is marked VERIFIED.
 
-7. CHECKPOINT 2 — PHASE A SOURCE INVENTORY
-The following paths were fetched from the new branch, which at this point still
-contains the approved base source tree:
-- IBAccountManagerService.aidl blob:
-  f2f577ac173965afb822cbe622d56606e13f4f5d
-- BAccountManagerService.java blob:
-  ed08606ac8405f2a4ae3f6c842c4fe17bf88bafb
-- BProcessManagerService.java blob:
-  b699bcbaf356b2ac45b4d4368a52e3cc2bb0b51c
-- ProcessRecord.java blob:
-  4b5bbd271a3977525ac89e894cf9201e3e095300
-- TokenCache.java blob:
-  5ff0792333c003113b8f6ca7f860c3df73a6c906
-- BUserAccounts.java blob:
-  b83288c7f8e67ec258b83710d82a905b8e4c6983
-
-Independent AIDL parity check:
-- 34 active declarations.
-- 34 unique names.
-- 34 matching Java public implementations found.
-- No duplicate declaration and no missing Java method.
-- Proposed policy counts from Stage 9.10 REV6: 27 VIRTUAL_CALLER_SCOPED,
-  1 EXPLICIT_CROSS_USER_INTERNAL (copyAccountToUser), and 6
-  UNSUPPORTED_FAIL_CLOSED. Zero functional HOST_OR_SYSTEM_ONLY methods are
-  currently approved by that proposal. These are policy proposals, not
-  existing runtime enforcement.
-
-Source-confirmed AM defects rechecked:
-- AM-01: invalidateAuthToken removes matching values from accountUserData
-  rather than authTokens; TokenCache predicate is missing package and token
-  type dimensions.
-- AM-02: getAuthToken takes callerPkg from caller-supplied
+7. STAGE 9.10 SOURCE PREFLIGHT — READ-ONLY
+At the approved base source SHA:
+- IBAccountManagerService.aidl: 34 active declarations, 34 unique names.
+- All 34 have matching Java public implementations.
+- Proposed method classes from Stage 9.10 REV6:
+  27 VIRTUAL_CALLER_SCOPED; 1 EXPLICIT_CROSS_USER_INTERNAL
+  (copyAccountToUser); 6 UNSUPPORTED_FAIL_CLOSED; zero approved functional
+  HOST_OR_SYSTEM_ONLY methods.
+Source-confirmed defects:
+- AM-01 invalidateAuthToken removes matching values from accountUserData instead
+  of authTokens; TokenCache predicate is missing package and tokenType.
+- AM-02 getAuthToken takes callerPkg from caller-supplied
   KEY_ANDROID_PACKAGE_NAME in loginOptions.
-- AM-03: asynchronous Session retains BUserAccounts but not an immutable
-  package/user/process-incarnation scope.
-- AM-04: getUserAccounts(userId) lazily creates a numeric-only bucket without
-  validating a live registered Clone scope.
-- AM-05: PID lookup returns a mutable ProcessRecord after releasing its lock;
-  PID-list writer paths do not consistently use the reader lock, Binder UID
-  is not checked, and unknown PID falls back to virtual userId 0.
-
+- AM-03 Session retains BUserAccounts but no immutable composite package/user/
+  process-incarnation scope.
+- AM-04 getUserAccounts(userId) can lazily create a numeric-only bucket without a
+  registered/live Clone scope.
+- AM-05 PID lookup returns mutable ProcessRecord outside its lock; PID-list writer
+  and reader synchronization are inconsistent; Binder UID is not checked; unknown
+  PID fallback is virtual userId 0.
 These are source-confirmed control/correctness gaps, not reproduced foreign-UID
-exploits. No real account, password, userData, authToken, TokenCache entry or
-Session was accessed.
+exploits. No AccountManager source has been modified. Phase A is still IN PROGRESS:
+complete internal call-site review, common PID snapshot/lock-order proof and final
+contract freeze remain outstanding. Stage 9.10 synthetic tests: 0 / 37 executed.
 
-Phase A is NOT COMPLETE. The complete internal call-site review, common PID
-registry synchronization/lock-order proof, C0 startup/installer admission
-reconciliation, and final store-schema freeze remain required before source
-changes. Do not mark the policy freeze complete based solely on AIDL parity.
+8. STAGE 9.44 STATUS
+- The accepted deletion blueprint remains the controlling plan.
+- UserRegistryStore contains journal primitives only.
+- No Stage 9.44 deletion-stage coordinator or subsystem teardown was implemented.
+- Stage 9.44 T1–T100: 0 executed.
+- C1-T294..T296 remain conditional on independent reproduction of their documented
+  foreign-Binder possession prerequisite. Do not bypass negative controls.
+- No claim of successful/verified Clone deletion is made.
 
-8. C0 DOCUMENT METADATA NOTE
-The approved C0 file is identified by its exact filename
+9. DOCUMENT METADATA NOTE
+The approved C0 file’s filename is
 STAGE_9_45_C0_USER_REGISTRY_AND_DELETION_CONTRACT_SPEC_REV68_2026-12-05.txt
-and its final END ADDENDUM 49 — REVISION 68 section. Its opening status line
-still says “SPEC REVISION 30 (CONSOLIDATED)”; this is an editorial metadata
-inconsistency. Preserve the historical text; do not silently rewrite it.
+and its final section is END ADDENDUM 49 — REVISION 68. Its opening status line
+still says “SPEC REVISION 30 (CONSOLIDATED)”. This is a historical metadata
+inconsistency; it was not silently rewritten.
 
-9. CURRENT CHECKPOINT
-- User authorization: RECORDED.
-- Branch creation: VERIFIED.
-- Documentation record: COMMITTED and read back.
-- AIDL inventory/parity: VERIFIED at the source blob identities above.
-- Phase A contract freeze: IN PROGRESS, not yet accepted as complete.
-- C0 registry implementation: NOT STARTED.
+10. CURRENT CHECKPOINT
+- User approval: RECORDED.
+- Isolated branch from approved Fork main SHA: CREATED.
+- C0 primitives/source: ADDED; pending corrected-head CI.
+- C0 unit tests: 13 authored, not yet verified.
+- Android Parcelable instrumentation: 3 authored, not yet executed.
+- C0 overall: IN PROGRESS / NOT VERIFIED.
+- C1 integration: NOT STARTED; no premature C1 API/installer/UI changes remain.
 - AccountManager composite implementation: NOT STARTED.
-- Unified deletion coordinator: NOT STARTED.
-- Stage 9.10 synthetic tests: 0 / 37 executed.
-- Stage 9.44 deletion tests: 0 / 100 executed.
-- Build/CI for the documentation commit: no workflow run was returned.
-- No Engine source, AIDL, manifest, Gradle, workflow, account, credential,
-  token, Session, Clone or device-private data was changed or accessed after
-  branch creation.
+- Stage 9.10 tests: 0 / 37 executed.
+- Stage 9.44 coordinator: NOT STARTED.
+- Stage 9.44 tests: 0 / 100 executed.
+- Physical device validation: NOT RUN.
+- Fork main, upstream, VeyraVault main and PR #4 remain untouched.

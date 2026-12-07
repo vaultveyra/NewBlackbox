@@ -426,6 +426,34 @@ public class JobOwnerStoreTest {
     }
 
     @Test
+    public void hostJobIdAllocatorWrapsWithoutReusingOccupiedIds()
+            throws Exception {
+        MemoryStorage initialStorage = new MemoryStorage();
+        JobOwnerStore initialStore = store(initialStorage);
+        JobOwnerStore.JobEntry existing = initialStore.reserveJob(
+                owner(20, "com.example.twenty", "com.example.twenty", 200),
+                20, Collections.<Integer>emptySet());
+
+        byte[] wrappedState = initialStorage.bytes.clone();
+        ByteBuffer.wrap(wrappedState).putInt(20, Integer.MAX_VALUE);
+        rewritePayloadChecksum(wrappedState);
+
+        JobOwnerStore wrappedStore = store(new MemoryStorage(wrappedState));
+        JobOwnerStore.JobEntry atMaximum = wrappedStore.reserveJob(
+                owner(21, "com.example.twentyone", "com.example.twentyone", 210),
+                21, Collections.<Integer>emptySet());
+        JobOwnerStore.JobEntry afterWrap = wrappedStore.reserveJob(
+                owner(22, "com.example.twentytwo", "com.example.twentytwo", 220),
+                22, Collections.<Integer>emptySet());
+
+        assertEquals(Integer.MAX_VALUE, atMaximum.hostJobId);
+        assertEquals(1_000_000_001, afterWrap.hostJobId);
+        assertNotEquals(existing.hostJobId, atMaximum.hostJobId);
+        assertNotEquals(existing.hostJobId, afterWrap.hostJobId);
+        assertEquals(3, wrappedStore.loadAll().size());
+    }
+
+    @Test
     public void missingHostPendingSnapshotFailsClosedWithoutWriting()
             throws Exception {
         MemoryStorage storage = new MemoryStorage();

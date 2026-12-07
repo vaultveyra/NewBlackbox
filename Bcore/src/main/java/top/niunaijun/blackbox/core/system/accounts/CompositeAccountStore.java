@@ -21,6 +21,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.zip.CRC32;
 
 /**
@@ -39,8 +40,11 @@ public final class CompositeAccountStore {
     private static final int MAX_PACKAGE_BYTES = 255;
 
     private final File mFile;
+    private static final ConcurrentHashMap<String, Object> FILE_LOCKS =
+            new ConcurrentHashMap<>();
+
     private final Storage mStorage;
-    private final Object mLock = new Object();
+    private final Object mLock;
 
     public CompositeAccountStore(File file) {
         this(file, new AtomicFileStorage());
@@ -52,6 +56,10 @@ public final class CompositeAccountStore {
         }
         mFile = file;
         mStorage = storage;
+        String path = file.getAbsolutePath();
+        Object candidate = new Object();
+        Object existing = FILE_LOCKS.putIfAbsent(path, candidate);
+        mLock = existing == null ? candidate : existing;
     }
 
     /**
@@ -269,6 +277,7 @@ public final class CompositeAccountStore {
             if (value.userId != userId) {
                 throw new IOException("Nested BUserAccounts userId does not match composite key");
             }
+            validateRecord(key, value);
             if (result.put(key, value) != null) {
                 throw new IOException("Duplicate composite account key: " + key);
             }
@@ -292,8 +301,18 @@ public final class CompositeAccountStore {
         if (value.userId != key.virtualUserId) {
             throw new IOException("BUserAccounts userId does not match composite key");
         }
-        if (value.accounts == null) {
-            throw new IOException("BUserAccounts account list is null");
+        synchronized (value.lock) {
+            if (value.accounts == null) {
+                throw new IOException("BUserAccounts account list is null");
+            }
+            for (BAccount account : value.accounts) {
+                if (account == null || account.account == null
+                        || account.account.name == null || account.account.type == null
+                        || account.accountUserData == null || account.visibility == null
+                        || account.authTokens == null) {
+                    throw new IOException("Invalid BAccount payload in composite store");
+                }
+            }
         }
     }
 
@@ -303,8 +322,8 @@ public final class CompositeAccountStore {
             try {
                 accounts.writeToParcel(parcel, 0);
                 byte[] bytes = parcel.marshall();
-                if (bytes.length > MAX_FILE_BYTES) {
-                    throw new IOException("Nested BUserAccounts parcel exceeds limit");
+                if (bytes.length <= 0 || bytes.length > MAX_FILE_BYTES) {
+                    throw new IOException("Nested BUserAccounts parcel length is invalid");
                 }
                 return bytes;
             } finally {

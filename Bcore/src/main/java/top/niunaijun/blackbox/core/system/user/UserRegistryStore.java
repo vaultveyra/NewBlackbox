@@ -125,6 +125,7 @@ public final class UserRegistryStore {
 
             State loaded = decode(existing);
             boolean changed = false;
+            final int previouslyRecordedHighWater = loaded.highWaterUserId;
 
             // Preserve IDs admitted by an older app build after the first
             // registry migration. A verified user.conf record above the
@@ -142,9 +143,9 @@ public final class UserRegistryStore {
                         loaded.records.put(id, record.withLifecycle(
                                 BUserLifecycleState.ACTIVE));
                         changed = true;
-                    } else if (record == null && id > loaded.highWaterUserId) {
+                    } else if (record == null && id > previouslyRecordedHighWater) {
                         long now = System.currentTimeMillis();
-                        loaded.highWaterUserId = id;
+                        loaded.highWaterUserId = Math.max(loaded.highWaterUserId, id);
                         loaded.records.put(id, new UserRecord(
                                 id, BUserLifecycleState.ACTIVE, 0L, now, now,
                                 BUserDeletionResult.STAGE_NONE, false, null,

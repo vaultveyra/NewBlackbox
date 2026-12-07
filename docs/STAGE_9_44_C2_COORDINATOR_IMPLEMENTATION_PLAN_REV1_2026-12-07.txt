@@ -537,3 +537,45 @@ Acceptance gate:
   this correction does not authorize claiming deletion success.
 
 END DURABLE JOURNAL-FAILURE / ADMISSION RECOVERY REQUIREMENT
+
+
+----------------------------------------------------------------------
+9.I.1 GATE-RECOVERY IMPLEMENTATION / EXACT-HEAD CI RESULT
+----------------------------------------------------------------------
+
+Source implementation:
+- UserRegistryStore durable readback and BUserManagerService exact-gate
+  recovery are present in commits e857175b28aa886ff782b4a32b3c129c26b341a8
+  and 669b6d5dc8ee88c53b34c04cfd0e972f5be1f2e3.
+- GATE-RECOVERY-01..04 synthetic coverage was added in commit
+  4e916755d7f48e5166da1b289ed48917451f7977.
+
+Exact tested source head:
+4e916755d7f48e5166da1b289ed48917451f7977
+
+CI result:
+- Run 47883247164; job 146853388778; SUCCESS.
+- Gradle: BUILD SUCCESSFUL in 3m 51s; 130 actionable tasks.
+- :Bcore:testDebugUnitTest — SUCCESS.
+- :app:testDebugUnitTest — SUCCESS.
+- :Bcore:assembleDebug — SUCCESS.
+- :app:assembleDebug — SUCCESS.
+- :app:assembleDebugAndroidTest — SUCCESS (APK compile/package only).
+- :black-reflection:assemble — SUCCESS.
+- :compiler:assemble — SUCCESS.
+- Final git status --porcelain clean check — SUCCESS.
+- No workflow test-report artifact was uploaded; do not infer a report-level
+  test count from the CI task conclusion.
+- No emulator or physical-device instrumentation was run.
+
+DISPOSITION:
+- Addendum 9.I source implementation: IMPLEMENTED.
+- Exact tested-head JVM tasks and Debug builds: VERIFIED by CI.
+- Source-review requirements: readback and exact-target gating inspected.
+- Physical-device/Binder lifecycle verification: NOT RUN.
+- Overall Stage 9.44 / C2.3 remains INCOMPLETE. The change does not add the
+  missing Activity/Jobs/AccountManager/Notification/host-metadata/shortcut
+  teardown hooks and does not make the production coordinator capable of
+  reporting deletion SUCCESS while those hooks/verifier remain incomplete.
+
+END GATE-RECOVERY EXACT-HEAD VERIFICATION

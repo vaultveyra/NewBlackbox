@@ -103,3 +103,53 @@ Do not mark Phase B complete until:
 - legacy accounts.conf remains unchanged and untouched;
 - all errors are fail-closed and write failures preserve prior state;
 - execution record is updated with exact SHA, CI run, test counts and known unverified items.
+
+
+======================================================================
+7. EXACT-HEAD VERIFICATION UPDATE — 2026-12-07
+======================================================================
+- Exact tested branch head: 32f1e663d25a050e21210daf8df73dc40a135df7
+- CI: run 47800057975 / job 146563497951 — SUCCESS.
+- :Bcore:testDebugUnitTest and :app:testDebugUnitTest both passed.
+- Debug compile/build tasks passed for Bcore, app, instrumentation APK,
+  black-reflection and compiler; native Debug builds completed for arm64-v8a
+  and armeabi-v7a.
+- Clean-tree check passed. Signing / Release / artifact upload / Telegram absent.
+- Current source status (verified by exact-path readback):
+  ProcessCallerSnapshot / ProcessRecord / BProcessManagerService: PRESENT.
+  ProcessCallerSnapshotTest: 5 methods; run passed.
+  AccountScope / AccountScopeKey / AccountScopeResolver: PRESENT.
+  AccountScopeContractTest: 5 methods; run passed.
+  BEnvironment account-scopes.bin accessor: PRESENT.
+  CompositeAccountStore VVAS v1: PRESENT.
+  CompositeAccountStoreTest: 12 methods; run passed.
+  BAccountManagerService composite-scope integration: PRESENT.
+  TokenCache package+user scoping: PRESENT.
+  Unscoped saveAllAccounts call sites: 0.
+- The six Bcore test files contain 44 test methods; app ProfilePageIdentityTest
+  contains 4. Total source inventory: 48 test methods; both Gradle unit-test
+  tasks passed on the exact head.
+- Formal Stage 9.10 contractual matrix remains NOT FULLY ACCEPTANCE-MAPPED:
+  the 37 required case IDs have not yet been reconciled one-to-one with the
+  assertions in the present suite. Passing 48 repository tests is not a
+  substitute for that mapping or for service/device integration evidence.
+- Runtime/Binder/Authenticator tests with live services: NOT RUN.
+- Emulator / physical device tests: NOT RUN.
+- Real legacy accounts.conf and profile-private records: NOT READ OR CHANGED.
+
+8. C2 / STAGE 9.44 HANDOFF — STOP CONDITION
+- UserRegistryStore has durable journal functions beginDeletion,
+  updateDeletionProgress, markDeletionRetryable and
+  markDeletedAfterVerification. They do not execute cleanup.
+- BUserManagerService.deleteUser remains the legacy destructive path and is
+  not routed through the Stage 9.44 coordinator.
+- BPackageManagerService.deleteUser only iterates package uninstall operations;
+  it is not sufficient proof of complete profile teardown.
+- AIDL still exposes void deleteUser(int); result-bearing typed completion is
+  not yet integrated.
+- C2 coordinator NOT IMPLEMENTED; T1-T100 NOT RUN.
+- Do not perform production deletion or claim Stage 9.44 completion until the
+  coordinator, subsystem teardown, sibling/global preservation, retry/restart
+  recovery and postcondition verification pass.
+
+END VERIFICATION UPDATE

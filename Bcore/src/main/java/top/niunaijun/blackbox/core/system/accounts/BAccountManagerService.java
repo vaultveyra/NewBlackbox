@@ -209,7 +209,8 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
                     + ", pid " + Binder.getCallingPid());
         }
         if (account == null) throw new IllegalArgumentException("account is null");
-        BUserAccounts accounts = getUserAccounts(userId);
+        AccountScope scope = captureCallerScope(userId);
+        BUserAccounts accounts = getUserAccounts(scope);
         return readPasswordInternal(accounts, account);
     }
 
@@ -222,14 +223,16 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         }
         Objects.requireNonNull(account, "account cannot be null");
         Objects.requireNonNull(key, "key cannot be null");
-        BUserAccounts accounts = getUserAccounts(userId);
+        AccountScope scope = captureCallerScope(userId);
+        BUserAccounts accounts = getUserAccounts(scope);
         return readUserDataInternal(accounts, account, key);
     }
 
     @Override
     public AuthenticatorDescription[] getAuthenticatorTypes(int userId) throws RemoteException {
         
-        BUserAccounts userAccounts = getUserAccounts(userId);
+        AccountScope scope = captureCallerScope(userId);
+        BUserAccounts userAccounts = getUserAccounts(scope);
         List<AuthenticatorDescription> authenticatorDescriptions = new ArrayList<>();
         synchronized (userAccounts.lock) {
             for (BAccount account : userAccounts.accounts) {
@@ -245,7 +248,8 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
     @Override
     public Account[] getAccountsForPackage(String packageName, int uid, int userId) throws RemoteException {
         
-        BUserAccounts userAccounts = getUserAccounts(userId);
+        AccountScope scope = captureCallerScope(userId);
+        BUserAccounts userAccounts = getUserAccounts(scope);
         List<Account> accounts = new ArrayList<>();
         synchronized (userAccounts.lock) {
             for (BAccount account : userAccounts.accounts) {
@@ -261,7 +265,8 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
     @Override
     public Account[] getAccountsByTypeForPackage(String type, String packageName, int userId) throws RemoteException {
         
-        BUserAccounts userAccounts = getUserAccounts(userId);
+        AccountScope scope = captureCallerScope(userId);
+        BUserAccounts userAccounts = getUserAccounts(scope);
         List<Account> accounts = new ArrayList<>();
         synchronized (userAccounts.lock) {
             for (BAccount account : userAccounts.accounts) {
@@ -278,7 +283,8 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
 
     @Override
     public Account[] getAccountsAsUser(String accountType, int userId) throws RemoteException {
-        BUserAccounts userAccounts = getUserAccounts(userId);
+        AccountScope scope = captureCallerScope(userId);
+        BUserAccounts userAccounts = getUserAccounts(scope);
         List<Account> accounts = new ArrayList<>();
         synchronized (userAccounts.lock) {
             for (BAccount account : userAccounts.accounts) {
@@ -295,9 +301,9 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         if (response == null) throw new IllegalArgumentException("response is null");
         if (accountType == null) throw new IllegalArgumentException("accountType is null");
 
-        String opPackageName = getCallingPackageName();
-
-        BUserAccounts userAccounts = getUserAccounts(userId);
+        AccountScope scope = captureCallerScope(userId);
+        String opPackageName = scope.key.virtualPackageName;
+        BUserAccounts userAccounts = getUserAccounts(scope);
         if (ArrayUtils.isEmpty(features)) {
             Account[] accountsWithManagedNotVisible = getAccountsFromCache(
                     userAccounts, accountType, opPackageName,
@@ -342,9 +348,9 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         if (response == null) throw new IllegalArgumentException("response is null");
         if (type == null) throw new IllegalArgumentException("accountType is null");
 
-        String opPackageName = getCallingPackageName();
-        
-        BUserAccounts userAccounts = getUserAccounts(userId);
+        AccountScope scope = captureCallerScope(userId);
+        String opPackageName = scope.key.virtualPackageName;
+        BUserAccounts userAccounts = getUserAccounts(scope);
         if (features == null || features.length == 0) {
             Account[] accounts = getAccountsFromCache(userAccounts, type,
                     opPackageName, false);
@@ -374,7 +380,8 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         Preconditions.checkArgument(response != null, "response cannot be null");
         
         
-        BUserAccounts accounts = getUserAccounts(userId);
+        AccountScope scope = captureCallerScope(userId);
+        BUserAccounts accounts = getUserAccounts(scope);
         new RemoveAccountSession(accounts, response, account, expectActivityLaunch).bind();
     }
 
@@ -391,59 +398,25 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
             Log.e(TAG, "account is null");
             return false;
         }
-        BUserAccounts accounts = getUserAccounts(userId);
+        AccountScope scope = captureCallerScope(userId);
+        BUserAccounts accounts = getUserAccounts(scope);
         return removeAccountInternal(accounts, account);
     }
 
     @Override
-    public void copyAccountToUser(IAccountManagerResponse response, Account account, int userFrom, int userTo) throws RemoteException {
-        final BUserAccounts fromAccounts = getUserAccounts(userFrom);
-        final BUserAccounts toAccounts = getUserAccounts(userTo);
-        if (fromAccounts == null || toAccounts == null) {
-            if (response != null) {
-                Bundle result = new Bundle();
-                result.putBoolean(AccountManager.KEY_BOOLEAN_RESULT, false);
-                try {
-                    response.onResult(result);
-                } catch (RemoteException e) {
-                    Slog.w(TAG, "Failed to report error back to the client." + e);
-                }
-            }
-            return;
-        }
-
-        Slog.d(TAG, "Copying account " + account.toString()
-                + " from user " + userFrom + " to user " + userTo);
-        new Session(fromAccounts, response, account.type, false,
-                false , account.name,
-                false ) {
-            @Override
-            protected String toDebugString(long now) {
-                return super.toDebugString(now) + ", getAccountCredentialsForClone"
-                        + ", " + account.type;
-            }
-
-            @Override
-            public void run() throws RemoteException {
-                mAuthenticator.getAccountCredentialsForCloning(this, account);
-            }
-
-            @Override
-            public void onResult(Bundle result) {
-                if (result != null
-                        && result.getBoolean(AccountManager.KEY_BOOLEAN_RESULT, false)) {
-                    
-                    completeCloningAccount(response, result, account, toAccounts, userFrom);
-                } else {
-                    super.onResult(result);
-                }
-            }
-        }.bind();
+    public void copyAccountToUser(IAccountManagerResponse response, Account account,
+                                  int userFrom, int userTo) throws RemoteException {
+        // Only the engine's explicit internal capability may cross profiles.
+        // Ordinary virtual Binder callers are never authorized by supplied
+        // userFrom/userTo values and legacy numeric rows have no owner.
+        throw new SecurityException(
+                "copyAccountToUser requires the internal composite-owner capability");
     }
 
     @Override
     public void invalidateAuthToken(String accountType, String authToken, int userId) throws RemoteException {
-        BUserAccounts accounts = getUserAccounts(userId);
+        AccountScope scope = captureCallerScope(userId);
+        BUserAccounts accounts = getUserAccounts(scope);
         synchronized (accounts.lock) {
             boolean changed = false;
             for (BAccount account : accounts.accounts) {
@@ -472,7 +445,8 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
     public String peekAuthToken(Account account, String authTokenType, int userId) throws RemoteException {
         Objects.requireNonNull(account, "account cannot be null");
         Objects.requireNonNull(authTokenType, "authTokenType cannot be null");
-        BUserAccounts accounts = getUserAccounts(userId);
+        AccountScope scope = captureCallerScope(userId);
+        BUserAccounts accounts = getUserAccounts(scope);
         if (accounts == null)
             return null;
         synchronized (accounts.lock) {
@@ -485,7 +459,8 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         Objects.requireNonNull(account, "account cannot be null");
         Objects.requireNonNull(authTokenType, "authTokenType cannot be null");
 
-        BUserAccounts accounts = getUserAccounts(userId);
+        AccountScope scope = captureCallerScope(userId);
+        BUserAccounts accounts = getUserAccounts(scope);
         if (accounts == null)
             return;
         synchronized (accounts.lock) {
@@ -497,7 +472,8 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
     @Override
     public void setPassword(Account account, String password, int userId) throws RemoteException {
         Objects.requireNonNull(account, "account cannot be null");
-        BUserAccounts accounts = getUserAccounts(userId);
+        AccountScope scope = captureCallerScope(userId);
+        BUserAccounts accounts = getUserAccounts(scope);
         if (accounts == null)
             return;
         synchronized (accounts.lock) {
@@ -527,7 +503,8 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         if (key == null) throw new IllegalArgumentException("key is null");
         if (account == null) throw new IllegalArgumentException("account is null");
 
-        BUserAccounts accounts = getUserAccounts(userId);
+        AccountScope scope = captureCallerScope(userId);
+        BUserAccounts accounts = getUserAccounts(scope);
         if (accounts == null)
             return;
         synchronized (accounts.lock) {
@@ -559,7 +536,8 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
             Slog.w(TAG, "Failed to report error back to the client." + e);
             return;
         }
-        final BUserAccounts accounts = getUserAccounts(userId);
+        final AccountScope scope = captureCallerScope(userId);
+        final BUserAccounts accounts = getUserAccounts(scope);
         AuthenticatorInfo authenticatorInfo = mAuthenticatorCache.authenticators.get(account.type);
 
         final boolean customTokens =
@@ -694,7 +672,8 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
 
 
 
-        BUserAccounts accounts = getUserAccounts(userId);
+        AccountScope scope = captureCallerScope(userId);
+        BUserAccounts accounts = getUserAccounts(scope);
         new Session(accounts, response, accountType, expectActivityLaunch,
                 true , null ,
                 false , true ) {
@@ -722,8 +701,9 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
     public void updateCredentials(IAccountManagerResponse response, Account account, String authTokenType, boolean expectActivityLaunch, Bundle loginOptions, int userId) throws RemoteException {
         if (response == null) throw new IllegalArgumentException("response is null");
         if (account == null) throw new IllegalArgumentException("account is null");
+        AccountScope scope = captureCallerScope(userId);
+        BUserAccounts accounts = getUserAccounts(scope);
         long identityToken = clearCallingIdentity();
-        BUserAccounts accounts = getUserAccounts(userId);
         new Session(accounts, response, account.type, expectActivityLaunch,
                 true , account.name,
                 false , true ) {
@@ -747,7 +727,8 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         if (response == null) throw new IllegalArgumentException("response is null");
         if (accountType == null) throw new IllegalArgumentException("accountType is null");
 
-        BUserAccounts accounts = getUserAccounts(userId);
+        AccountScope scope = captureCallerScope(userId);
+        BUserAccounts accounts = getUserAccounts(scope);
         new Session(accounts, response, accountType, expectActivityLaunch,
                 true , null ,
                 false ) {
@@ -771,7 +752,8 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
     @Override
     public boolean accountAuthenticated(Account account, int userId) throws RemoteException {
         Objects.requireNonNull(account, "account cannot be null");
-        BUserAccounts userAccounts = getUserAccounts(userId);
+        AccountScope scope = captureCallerScope(userId);
+        BUserAccounts userAccounts = getUserAccounts(scope);
         if (userAccounts == null)
             return false;
         return updateLastAuthenticatedTime(userAccounts, account);
@@ -784,7 +766,8 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
 
 
 
-        BUserAccounts accounts = getUserAccounts(userId);
+        AccountScope scope = captureCallerScope(userId);
+        BUserAccounts accounts = getUserAccounts(scope);
         new Session(accounts, response, accountType, false ,
                 false ,  null ,
                 false ) {
@@ -924,7 +907,8 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
     }
 
     public Account[] getAccounts(int userId, String opPackageName) {
-        BUserAccounts userAccounts = getUserAccounts(userId);
+        AccountScope scope = captureCallerScope(userId);
+        BUserAccounts userAccounts = getUserAccounts(scope);
         return userAccounts.accounts.toArray(new Account[]{});
     }
 
@@ -933,7 +917,8 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
                                                       Bundle extras, Map packageToVisibility, int userId) {
         
         
-        BUserAccounts accounts = getUserAccounts(userId);
+        AccountScope scope = captureCallerScope(userId);
+        BUserAccounts accounts = getUserAccounts(scope);
         return addAccountInternal(accounts, account, password, extras,
                 (Map<String, Integer>) packageToVisibility);
     }
@@ -942,7 +927,8 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
     public boolean setAccountVisibility(Account account, String packageName, int newVisibility, int userId) throws RemoteException {
         Objects.requireNonNull(account, "account cannot be null");
         Objects.requireNonNull(packageName, "packageName cannot be null");
-        BUserAccounts userAccounts = getUserAccounts(userId);
+        AccountScope scope = captureCallerScope(userId);
+        BUserAccounts userAccounts = getUserAccounts(scope);
         if (userAccounts == null)
             return false;
         return setAccountVisibility(account, packageName, newVisibility, userAccounts);
@@ -952,7 +938,8 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
     public int getAccountVisibility(Account account, String packageName, int userId) throws RemoteException {
         Objects.requireNonNull(account, "account cannot be null");
         Objects.requireNonNull(packageName, "packageName cannot be null");
-        BUserAccounts accounts = getUserAccounts(userId);
+        AccountScope scope = captureCallerScope(userId);
+        BUserAccounts accounts = getUserAccounts(scope);
         if (AccountManager.PACKAGE_NAME_KEY_LEGACY_VISIBLE.equals(packageName)) {
             int visibility = getAccountVisibilityFromCache(account, packageName, accounts);
             if (AccountManager.VISIBILITY_UNDEFINED != visibility) {
@@ -975,7 +962,8 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
     @Override
     public Map getAccountsAndVisibilityForPackage(String packageName, String accountType, int userId) throws RemoteException {
         Map<Account, Integer> hashMap = new HashMap<>();
-        BUserAccounts userAccounts = getUserAccounts(userId);
+        AccountScope scope = captureCallerScope(userId);
+        BUserAccounts userAccounts = getUserAccounts(scope);
         synchronized (userAccounts.lock) {
             for (BAccount account : userAccounts.accounts) {
                 if (account.account.type.equals(accountType)) {
@@ -1159,7 +1147,8 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         if (accounts.length < 1) return false;
         if (accounts.length > 1) return true;
         Account account = accounts[0];
-        BUserAccounts userAccounts = getUserAccounts(userId);
+        AccountScope scope = captureCallerScope(userId);
+        BUserAccounts userAccounts = getUserAccounts(scope);
         int visibility = resolveAccountVisibility(account, callingPackage, userAccounts);
         if (visibility == AccountManager.VISIBILITY_USER_MANAGED_NOT_VISIBLE) return true;
         return false;
@@ -1197,7 +1186,8 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
     }
 
     private boolean isAccountPresentForCaller(String accountName, String accountType, int userId) {
-        BUserAccounts userAccounts = getUserAccounts(userId);
+        AccountScope scope = captureCallerScope(userId);
+        BUserAccounts userAccounts = getUserAccounts(scope);
         if (userAccounts != null) {
             BAccount account = userAccounts.getAccount(new Account(accountName, accountType));
             return account != null;

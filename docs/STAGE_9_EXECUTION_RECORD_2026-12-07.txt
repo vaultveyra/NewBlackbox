@@ -1373,3 +1373,42 @@ Required verification:
 - This test does not replace Stage 9.10's 37-case matrix or live Binder tests.
 
 END ACC-DEL-11 TEST GAP RECORD
+
+
+======================================================================
+37. ACC-DEL-11 DEDICATED TEST ADDED — EXACT-HEAD CI PENDING
+Date: 2026-12-07
+
+Test source commit:
+4240cc9a4a55521d934f762e86e4b9ce5ce50aba
+
+Changed source:
+Bcore/src/test/java/top/niunaijun/blackbox/core/system/AccountScopeAdmissionTest.java
+
+New synthetic test:
+lazyBucketMaterializationDrainsAndCannotReappearAfterClosure()
+
+Deterministic assertions:
+- Target user 5 acquires an in-flight lookup lease and pauses before a
+  synthetic map bucket is materialized.
+- Deletion closes target admission and is proven not to complete while the
+  admitted lookup remains in flight.
+- The admitted lookup is released and may finish its already-admitted
+  synthetic bucket materialization before deletion drain completes.
+- A fresh user-5 lookup after closure is rejected before the fixture map can
+  be mutated; the existing target bucket remains unchanged.
+- Sibling user 6 remains admitted and can materialize its own distinct bucket.
+- All fixtures use synthetic AccountScope instances, the fake lease provider,
+  CountDownLatch barriers and a local in-memory Map. No BAMS live service,
+  Account, credential, Session, Clone or device-private data is touched.
+
+CI:
+- Workflow run: 47894439551
+- Run number: 146
+- Job: 146893065623
+- Exact tested head: 4240cc9a4a55521d934f762e86e4b9ce5ce50aba
+- Last observed state at record time: IN_PROGRESS during pinned Android
+  SDK/NDK installation; Gradle had not yet started.
+- ACC-DEL-11 remains PENDING until exact-head CI and clean-worktree checks pass.
+
+END ACC-DEL-11 DEDICATED TEST SUBMISSION

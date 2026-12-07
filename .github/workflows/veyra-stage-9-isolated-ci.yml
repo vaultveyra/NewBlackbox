@@ -78,6 +78,7 @@ jobs:
           set -euo pipefail
           ./gradlew --no-daemon --stacktrace --console=plain \
             :Bcore:testDebugUnitTest \
+            :app:testDebugUnitTest \
             :Bcore:assembleDebug \
             :app:assembleDebug \
             :app:assembleDebugAndroidTest \
@@ -89,7 +90,7 @@ jobs:
         run: |
           set -euo pipefail
           test -z "$(git status --porcelain)"
-          echo "SYNTHETIC_TEST_TASK=:Bcore:testDebugUnitTest"
+          echo "SYNTHETIC_TEST_TASKS=:Bcore:testDebugUnitTest,:app:testDebugUnitTest"
           echo "DEBUG_COMPILE_TASKS=:Bcore:assembleDebug,:app:assembleDebug,:app:assembleDebugAndroidTest,:black-reflection:assemble,:compiler:assemble"
           echo "ARTIFACT_UPLOAD=DISABLED"
           echo "SIGNING=NOT_INVOKED"

@@ -64,6 +64,38 @@ public class ParcelableContractRobolectricTest {
     }
 
     @Test
+    public void legacyUserAllRecordRemainsParcelableButIsNotAValidVirtualId() {
+        BUserInfo legacySystemSelector = new BUserInfo();
+        legacySystemSelector.id = -1;
+        legacySystemSelector.status = BUserStatus.ENABLE;
+        legacySystemSelector.name = "legacy-system-selector";
+
+        Parcel parcel = Parcel.obtain();
+        try {
+            parcel.writeTypedList(Arrays.asList(legacySystemSelector));
+            byte[] bytes = parcel.marshall();
+            parcel.setDataPosition(0);
+            ArrayList<BUserInfo> restored =
+                    parcel.createTypedArrayList(BUserInfo.CREATOR);
+            assertNotNull(restored);
+            assertEquals(1, restored.size());
+            assertEquals(-1, restored.get(0).id);
+            assertEquals("legacy-system-selector", restored.get(0).name);
+            // The allocator's explicit-ID contract rejects every negative ID.
+            UserRegistryStore store = new UserRegistryStore(
+                    new java.io.File("/tmp/legacy-user-all-is-not-registered.bin"),
+                    new MemoryStorage());
+            store.loadOrMigrate(
+                    Collections.<Integer>emptyList(),
+                    Collections.<Integer>emptyList());
+            assertEquals(UserRegistryStore.ADMISSION_REJECTED,
+                    store.reserveExplicitUserId(-1));
+        } finally {
+            parcel.recycle();
+        }
+    }
+
+    @Test
     public void deletionResultUsesFrozenFieldOrderAndRoundTrips() {
         BUserDeletionResult source = new BUserDeletionResult(
                 12,
@@ -135,6 +167,20 @@ public class ParcelableContractRobolectricTest {
                 BUserDeletionResult.STATUS_IN_PROGRESS,
                 BUserDeletionResult.STAGE_PROCESSES_STOPPED,
                 true, null, Collections.<String>emptyList());
+    }
+
+    private static final class MemoryStorage implements UserRegistryStore.Storage {
+        private byte[] bytes;
+
+        @Override
+        public byte[] read(java.io.File file) {
+            return bytes == null ? null : bytes.clone();
+        }
+
+        @Override
+        public void writeAtomically(java.io.File file, byte[] value) {
+            bytes = value.clone();
+        }
     }
 
     private static void assertInvalidResult(int status, int stage,

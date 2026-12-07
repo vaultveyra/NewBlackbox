@@ -1412,3 +1412,51 @@ CI:
 - ACC-DEL-11 remains PENDING until exact-head CI and clean-worktree checks pass.
 
 END ACC-DEL-11 DEDICATED TEST SUBMISSION
+
+
+======================================================================
+38. ACC-DEL-11 DEDICATED BUCKET-MATERIALIZATION TEST — GREEN
+Date: 2026-12-07
+
+Exact test source commit:
+4240cc9a4a55521d934f762e86e4b9ce5ce50aba
+
+Workflow:
+- Run ID: 47894439551
+- Run number: 146
+- Job ID: 146893065623
+- Job conclusion: SUCCESS
+- Gradle output: BUILD SUCCESSFUL in 3m 45s
+- Clean-worktree assertion: SUCCESS
+- Workflow artifacts: none uploaded.
+
+Exact logged successful tasks:
+- :Bcore:testDebugUnitTest — SUCCESS
+- :Bcore:assembleDebug — SUCCESS
+- :app:testDebugUnitTest — SUCCESS
+- :app:assembleDebug — SUCCESS
+- :app:assembleDebugAndroidTest — SUCCESS (compile/package only)
+
+Acceptance mapping:
+- ACC-DEL-11 / Addendum 9.M: PASS at the synthetic admission/map fixture
+  boundary. The test proves the deletion drain waits for a previously admitted
+  exact-user lookup, a fresh target lookup is rejected before map mutation
+  after gate closure, and sibling-user materialization remains available.
+- The test runs against fake gate provider + in-memory map with synthetic
+  AccountScope, not a live BAccountManagerService or real user bucket.
+- Production BAMS source admission wrapper was independently source-reviewed
+  at exact source head da6a783... and is unchanged by the test-only commit.
+- Exact changed-head CI proves the added test and all configured module tasks
+  pass on 4240cc9...
+- This PASS is scoped to ACC-DEL-11's synthetic acceptance only. It does not
+  replace full AccountManager method-contract coverage, Stage 9.10 REV6's
+  37-case matrix, Stage 9.44 T1-T100 or live Binder/device testing.
+
+Verification:
+- Source diff from prior green head da6a783... contains only:
+  * AccountScopeAdmissionTest.java — 69 added lines (test-only)
+  * C2 plan addenda 9.O/9.P and execution-record documentation updates.
+- No production Java/AIDL source changed after da6a783...
+- Worktree-clean check passed on exact test head.
+
+END ACC-DEL-11 GREEN ACCEPTANCE

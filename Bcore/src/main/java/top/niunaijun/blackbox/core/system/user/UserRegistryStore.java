@@ -223,27 +223,27 @@ public final class UserRegistryStore {
 
     public boolean isUserActive(int userId) throws IOException {
         synchronized (mLock) {
-            UserRecord record = refreshLocked().records.get(userId);
+            UserRecord record = cachedStateLocked().records.get(userId);
             return record != null && record.lifecycleCode == BUserLifecycleState.ACTIVE;
         }
     }
 
     public int getHighWaterUserId() throws IOException {
         synchronized (mLock) {
-            return refreshLocked().highWaterUserId;
+            return cachedStateLocked().highWaterUserId;
         }
     }
 
     public UserRecordSnapshot getRecord(int userId) throws IOException {
         synchronized (mLock) {
-            UserRecord record = refreshLocked().records.get(userId);
+            UserRecord record = cachedStateLocked().records.get(userId);
             return record == null ? null : new UserRecordSnapshot(record);
         }
     }
 
     public List<Integer> getActiveUserIds() throws IOException {
         synchronized (mLock) {
-            State state = refreshLocked();
+            State state = cachedStateLocked();
             List<Integer> result = new ArrayList<>();
             for (UserRecord record : state.records.values()) {
                 if (record.lifecycleCode == BUserLifecycleState.ACTIVE) {
@@ -382,6 +382,13 @@ public final class UserRegistryStore {
             commitLocked(changed);
             return true;
         }
+    }
+
+    private State cachedStateLocked() throws IOException {
+        if (!mInitialized || mState == null) {
+            throw new IOException("user registry has not been initialized");
+        }
+        return mState;
     }
 
     private State refreshLocked() throws IOException {

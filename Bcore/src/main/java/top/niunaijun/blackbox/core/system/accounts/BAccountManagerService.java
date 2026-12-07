@@ -246,42 +246,6 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         }
     }
 
-    /**
-     * Persists a snapshot of the new composite namespace only. The method
-     * never opens or writes legacy accounts.conf. Callers that mutate a
-     * BUserAccounts object must hold mCompositeTransactionLock around the
-     * mutation and this commit so a failed write can restore the prior commit.
-     */
-    private void saveAllAccounts() {
-        synchronized (mCompositeTransactionLock) {
-            if (!mCompositeStoreReady || mCompositeAccountStore == null) {
-                throw new IllegalStateException("Composite AccountManager store is unavailable");
-            }
-            Map<AccountScopeKey, BUserAccounts> snapshot = new HashMap<>();
-            synchronized (mScopedAccountsLock) {
-                snapshot.putAll(mScopedUserAccountsMap);
-            }
-            try {
-                mCompositeAccountStore.saveAll(snapshot);
-            } catch (IOException writeFailure) {
-                try {
-                    Map<AccountScopeKey, BUserAccounts> committed =
-                            mCompositeAccountStore.loadAll();
-                    synchronized (mScopedAccountsLock) {
-                        mScopedUserAccountsMap.clear();
-                        mScopedUserAccountsMap.putAll(committed);
-                    }
-                } catch (IOException restoreFailure) {
-                    writeFailure.addSuppressed(restoreFailure);
-                    mCompositeStoreReady = false;
-                }
-                throw new IllegalStateException(
-                        "Composite AccountManager commit failed; mutation was not committed",
-                        writeFailure);
-            }
-        }
-    }
-
     @Override
     public String getPassword(Account account, int userId) throws RemoteException {
         if (Log.isLoggable(TAG, Log.VERBOSE)) {

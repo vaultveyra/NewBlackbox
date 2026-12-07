@@ -859,3 +859,61 @@ Unchanged boundaries:
 - Stage 9.10 37-case contractual acceptance mapping remains incomplete.
 
 END GATE-RECOVERY SOURCE IMPLEMENTATION CHECKPOINT
+
+
+======================================================================
+29. GATE-RECOVERY EXACT-HEAD VERIFICATION — 2026-12-07
+Exact tested source head:
+4e916755d7f48e5166da1b289ed48917451f7977
+
+CI:
+- Workflow run 47883247164 / job 146853388778 — SUCCESS.
+- Gradle BUILD SUCCESSFUL in 3m 51s; 130 actionable tasks.
+- :Bcore:testDebugUnitTest and :app:testDebugUnitTest — SUCCESS.
+- :Bcore:assembleDebug, :app:assembleDebug, :app:assembleDebugAndroidTest,
+  :black-reflection:assemble and :compiler:assemble — SUCCESS.
+- Final git status --porcelain cleanliness check — SUCCESS.
+- No test-report artifact was uploaded; report-level executed test count was
+  not independently extracted from this run's artifacts.
+- Android instrumentation APK was compiled/package-built only; no emulator or
+  physical-device instrumentation execution occurred.
+
+Source inventory at the exact tested head:
+- Bcore JVM unit-test source annotations: 70.
+- App JVM unit-test source annotations: 4.
+- Total JVM @Test source annotations: 74 (source inventory, not a separately
+  reported count of methods from an uploaded test-results report).
+- Android instrumentation source annotations: 4, compile/package only.
+- 3 new Gate-recovery synthetic methods are included in the 70 Bcore JVM
+  annotations. Their task-level suite completed successfully.
+- Dedicated Stage 9.10 AccountScope/ProcessCallerSnapshot/CompositeStore tests
+  remain 22 source annotations; contractual 37-case mapping remains incomplete.
+
+Gate-recovery disposition:
+- Addendum 9.I requirements: IMPLEMENTED in source.
+- Durable Registry readback, exact target Gate reopening and fail-closed
+  ambiguous/error paths: SOURCE REVIEWED.
+- GATE-RECOVERY-01..04 synthetic suite: included in passing Bcore unit-test
+  task at this tested head.
+- CI exact-head build/unit-test/worktree checks: VERIFIED.
+- Device / live Binder / authenticator lifecycle: NOT RUN.
+
+Branch/documentation relation:
+- The source-tested head above contains all code changes under verification.
+- Subsequent commit 7311de0a082d3beca52c7d0c8200b2cd345a86ad changed only this
+  Execution Record. The branch diff from the tested head was checked and
+  contains only this documentation file; no source or test file changed.
+- This additional verification entry and the matching plan update are
+  documentation-only and are not claims of a new source test run.
+
+Outstanding Stage 9 work:
+- Stage 9.10 37 contractual cases are not mapped one-to-one and are not
+  recorded as 37/37 accepted.
+- Stage 9.44 C2.3 missing Activity/ActiveServices/UserSpace, Jobs,
+  AccountManager, Notification, host metadata and shortcut hooks remain open.
+- Integrated Stage 9.44 T1-T100 remains NOT RUN.
+- Emulator / physical device / live Binder / authenticator validation NOT RUN.
+- Production deletion continues to fail closed; no successful Clone deletion
+  is claimed.
+
+END GATE-RECOVERY VERIFICATION UPDATE

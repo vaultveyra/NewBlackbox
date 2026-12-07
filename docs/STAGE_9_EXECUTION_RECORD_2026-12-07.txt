@@ -917,3 +917,84 @@ Outstanding Stage 9 work:
   is claimed.
 
 END GATE-RECOVERY VERIFICATION UPDATE
+
+
+======================================================================
+30. STAGE 9.10 / C2.3 CROSS-AUDIT — EXACT BRANCH SOURCE REVIEW
+Date: 2026-12-07
+Reviewed branch ref: veyra/stage-9-10-9-44-implementation
+Pre-documentation head: e3984585a7122d6960e115d64cc0aa05fce1b67a
+Fork main baseline: 89b59836c66f173756a4ae258cf379a957649820
+
+REV6 37-case audit:
+- The controlling 37 cases are the original 32 in REV6 Section 6, plus
+  Addendum B cases 33-36 and Addendum E case 37.
+- Dedicated Stage 9.10 source-test inventory currently contains 22
+  @Test annotations across AccountScopeContractTest (5),
+  ProcessCallerSnapshotTest (5) and CompositeAccountStoreTest (12).
+- The test suite also has broader account-independent deletion tests; those
+  do not automatically satisfy AccountManager-specific cases.
+- A case-by-case coverage disposition is now appended to the Phase B checklist.
+- Only case 20 is marked covered at the store boundary; case 32 is a verified
+  non-action. Most other cases are partial, source-only, not covered or not run.
+  No 37/37 claim is made.
+
+Source-confirmed current Stage 9.10 capabilities:
+- AccountScopeResolver captures Binder PID/UID once and resolves a trusted
+  immutable ProcessCallerSnapshot.
+- It checks requested user equality, ACTIVE virtual user and installed caller
+  package before BUserAccounts materialization.
+- getAuthToken replaces caller-supplied KEY_ANDROID_PACKAGE_NAME with the
+  captured virtual package and carries the scope through Session callbacks.
+- Session has a captured AccountScope and terminal AtomicBoolean; callback and
+  authenticator connection paths revalidate scope.
+- commitScopeMutation persists a candidate composite namespace and restores the
+  live bucket when the atomic write fails.
+- Token invalidation source now removes persistent authTokens in the exact
+  package/user scope and its cache predicate includes package and user.
+- copyAccountToUser and unsupported APIs remain fail-closed where the internal
+  capability or accepted implementation is not present.
+- CompositeAccountStore remains independent of legacy accounts.conf.
+
+Newly confirmed C2.3 race prerequisite:
+- BAccountManagerService.commitScopeMutation currently revalidates the
+  AccountScope, but does not hold a UserAdmissionGate in-flight lease across
+  the mutation and AtomicFile write.
+- The per-user gate is closed/drained before the DELETING journal is committed.
+  Without the lease, an AccountManager mutation can pass its ACTIVE check and
+  race that close/transition boundary.
+- This is a source-confirmed concurrency gap in the current branch; no live
+  account or race was exercised.
+- C2 plan Addendum 9.J now freezes the exact-user admission lease and
+  AccountManager cleanup contract before source implementation.
+- Required account deletion: cancel exact-user Sessions, remove all composite
+  keys for only the target virtualUserId, independently read back target
+  absence, then clear the exact target memory buckets and TokenCache entries.
+  Preserve sibling package/user scopes and never touch accounts.conf.
+- New synthetic acceptance ACC-DEL-01..10 is documented in Addendum 9.J.
+
+Other C2.3 source state rechecked:
+- BActivityManagerService keeps per-user UserSpace objects containing
+  ActiveServices, ActivityStack and PendingIntentRecord entries. Creation and
+  callback paths still use get-or-create behavior; no verified exact-user
+  teardown/recreation barrier is present.
+- BJobManagerService key currently omits userId (processName + jobId);
+  query ignores userId, cancel returns jobId without host cancellation, and
+  cancelAll does not remove/cancel host jobs.
+- Notification state is keyed by package + user, with per-package cleanup
+  invoked during process death; a complete target-user sweep/readback has not
+  been established.
+- Host Remark/AppList metadata and shortcut invalidation still require an
+  approved Engine-to-host integration boundary and separate verification.
+- Therefore C2.3 remains incomplete and the production coordinator must
+  continue to return PARTIAL_RETRYABLE at missing hooks.
+
+Non-actions:
+- No legacy accounts.conf was read or changed.
+- No real account/password/userData/visibility/authToken/TokenCache/Session was
+  accessed or altered.
+- No real Clone cleanup, notification cancellation, host preference deletion
+  or device-private data deletion was run.
+- Fork main, upstream, VeyraVault main and PR #4 remain untouched.
+
+END STAGE 9.10 / C2.3 CROSS-AUDIT

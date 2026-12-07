@@ -760,3 +760,68 @@ Current disposition:
   cleanup or claim complete deletion.
 
 END NOTIFICATION OWNER / COLLISION BARRIER
+
+
+----------------------------------------------------------------------
+9.L ACCOUNTMANAGER AUTHENTICATOR CALLBACK IN-FLIGHT LEASE
+----------------------------------------------------------------------
+
+Source-audited remaining concurrency boundary:
+- Session construction is admitted by the per-user gate while inserting into
+  mSessions and linking the response Binder.
+- Persistent composite mutations and custom TokenCache inserts also acquire
+  the exact user admission lease.
+- However, Session.bind(), ServiceConnection.onServiceConnected() and
+  IAccountAuthenticatorResponse.onResult() callbacks can still execute custom
+  Session work without an outer in-flight lease. The nested write helpers reject
+  writes after gate closure, but callback/bind work itself is not drained before
+  the ACTIVE -> DELETING transition.
+- A callback that captures an IAccountManagerResponse before cancellation may
+  race terminal delivery unless it participates in the Session terminal and
+  admission protocol.
+
+Normative callback contract:
+1. Bind initiation, authenticator service-connected work, and the complete
+   result callback (including subclass pre-processing and final client response)
+   must execute under an exact-user in-flight admission lease.
+2. The admission monitor is counter-only: never retain it while calling
+   Binder, binding/unbinding a service, persisting the composite store or
+   notifying the client.
+3. Session subclasses must implement a scoped result handler behind one final
+   base callback wrapper. A subclass must not bypass the admission wrapper by
+   overriding the Binder callback directly.
+4. If admission is closed or scope is stale, the callback must fail closed,
+   close/cancel the exact Session once, and must not persist a token, mutate
+   account state, add TokenCache state or deliver success-shaped result data.
+5. The deletion hook closes admission, waits for all already-admitted callbacks
+   and mutations to finish, then cancels target Sessions and verifies that none
+   remain before deleting the composite store rows.
+6. Duplicate, delayed, out-of-order and process-death callbacks must preserve
+   the original immutable AccountScope and the Session's single terminal state.
+
+Required synthetic tests:
+- SES-LEASE-01: an in-flight Authenticator onResult handler holds the target
+  admission lease; deletion close waits until callback completion before the
+  DELETING journal is committed.
+- SES-LEASE-02: bind/onServiceConnected callback arriving after gate closure
+  cannot start a new authenticator operation and cannot create Session state.
+- SES-LEASE-03: delayed success callback after cancellation/process-incarnation
+  invalidation cannot mutate persistent authTokens or TokenCache.
+- SES-LEASE-04: success/error/cancel duplicate and out-of-order callback races
+  result in one terminal response and one Session close/unbind only.
+- SES-LEASE-05: sibling-user Session callback continues while the target user's
+  gate is closed; no global AccountManager lock is held across Binder.
+- SES-LEASE-06: deletion timeout before durable DELETING preserves ACTIVE
+  lifecycle and reopens only the exact target gate, consistent with Addendum 9.I.
+
+Acceptance:
+- Source review proves all Session Binder callback entrypoints route through
+  the base admission wrapper.
+- SES-LEASE-01..06 pass with synthetic fake authenticators, Binder responses,
+  and in-memory stores.
+- Exact-head CI is green; live authenticator/device validation remains separate.
+- Until these cases pass, Session/callback drain is NOT VERIFIED, and the
+  AccountManager subsystem hook must return retryable failure if a callback
+  cannot be proven quiescent.
+
+END ACCOUNTMANAGER CALLBACK LEASE REQUIREMENT

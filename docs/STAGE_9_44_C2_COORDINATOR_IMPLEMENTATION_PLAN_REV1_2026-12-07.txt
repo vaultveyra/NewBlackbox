@@ -406,3 +406,46 @@ Required linearization:
   check. This refinement is mandatory before marking the location hook verified.
 
 END CALLBACK LINEARIZATION REFINEMENT
+
+
+----------------------------------------------------------------------
+9.G PER-USER IN-FLIGHT LEASE REFINEMENT — SUPERSEDES 9.F LOCK HOLDING
+----------------------------------------------------------------------
+The callback gate must not hold any Java monitor while making a Binder call.
+A synchronous listener callback may re-enter Location APIs on another Binder
+thread, so holding the admission monitor through notify could deadlock.
+
+Final admission protocol:
+- Each virtual user has an independent admission gate with `accepting`,
+  `inFlight` and a monitor used only for counter/state changes.
+- A short operation admission atomically checks ACTIVE + accepting and increments
+  `inFlight`. The operation runs without the gate monitor; its `finally`
+  decrements the counter and notifies waiters.
+- Location callback delivery holds an in-flight lease from before exact listener
+  identity revalidation through completion of the Binder notification, but does
+  not hold the gate monitor or listener-map monitor during Binder.
+- Deletion closes admission for the exact user first, then waits a bounded time
+  for already-admitted operations/callbacks to release their leases. Only after
+  the count reaches zero may the coordinator persist DELETING and continue.
+- New or re-entrant operations after gate closure fail immediately. A callback
+  admitted before gate closure is drained before deletion crosses its journal
+  boundary. This is the linearization point.
+- If drain times out before journal admission, reopen the still-ACTIVE gate and
+  return an explicit failure; do not begin destructive deletion.
+- Do not use a single global user lock. Sibling user operations have independent
+  gates and must continue while one user is being deleted.
+- A completed or retryable deletion keeps that user's admission closed. A newly
+  allocated ID gets its own fresh gate; successful ACTIVE admission opens it.
+- Never hold the gate monitor while calling Binder, performing AtomicFile I/O,
+  waiting for a worker, or entering another subsystem lock.
+
+The test seam must model leases, not a monitor held around the supplied action.
+At minimum test that:
+- a callback can synchronously re-enter a sibling/same-user operation before
+  admission closes without lock inversion;
+- once deletion closes admission, a new/re-entrant callback operation is
+  rejected while the deletion waits for pre-admitted leases;
+- a pre-admitted callback drains before the DELETING journal is written;
+- drain timeout reopens ACTIVE admission and performs no journal/destructive work.
+
+END PER-USER LEASE REFINEMENT

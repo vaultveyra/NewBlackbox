@@ -998,3 +998,88 @@ Non-actions:
 - Fork main, upstream, VeyraVault main and PR #4 remain untouched.
 
 END STAGE 9.10 / C2.3 CROSS-AUDIT
+
+
+======================================================================
+31. ACCOUNTMANAGER ADMISSION / TOKEN / NESTED-LEASE SOURCE CHECKPOINT
+Date: 2026-12-07
+Exact source head submitted for CI:
+da6a783e7cefea916ccda015a369dfda46912607
+CI run:
+47892091092 (run number 145); pending/queued at record time.
+
+Source changes now present:
+- BAccountManagerService.getUserAccounts(AccountScope) acquires the exact
+  per-user admission lease before reading or lazily materializing a composite
+  account bucket. This closes the documented post-close map-resurrection race.
+- Every persistent composite account mutation remains inside the exact-user
+  lease through atomic commit or rollback.
+- Custom TokenCache insertion is admitted through the same gate.
+- Session registration, bind initiation, onServiceConnected and final base
+  onResult dispatch use a per-user lease. Session subclasses dispatch through
+  handleResultInScope; the base onResult entrypoint is final.
+- AccountScopeAdmission centralizes system and injected test lease providers.
+- UserAdmissionGate tracks both global in-flight count and per-Java-thread
+  ownership. An already-admitted thread can make synchronous nested calls after
+  close; a fresh thread cannot. Non-owner leave and global count underflow are
+  explicit invariant failures.
+- AccountTokenOperations removes every persistent authTokens entry whose value
+  matches the invalidated token, while preserving userData, other token values
+  and other account types.
+- CompositeAccountStore.removeUser atomically purges every package scope for
+  one exact virtual user, independently reads back the committed bytes and
+  verifies target absence before reporting success.
+- BAccountManagerService.removeUserForDeletion cancels only target-user
+  Sessions, waits for their removal, then purges target composite store rows,
+  target in-memory buckets and target-user TokenCache entries. It never opens
+  accounts.conf.
+
+New synthetic coverage included on the submitted branch head:
+- AccountScopeAdmissionTest: 3 tests for lease drain, target rejection,
+  sibling admission and userId binding.
+- UserAdmissionGateTest: 4 tests including owner-thread nested calls after
+  closure, fresh-thread rejection, timeout/reopen and unmatched-leave safety.
+- AccountTokenOperationsTest: 3 tests including duplicate same-value token
+  removal and preservation of userData/unrelated account types.
+- CompositeAccountStoreTest: 15 tests, including exact-user multi-package purge,
+  atomic write fault preservation and readback failure/idempotent retry.
+- AccountScopeResolverValidationTest: 2 tests for inactive/uninstalled/mismatched
+  scope rejection and caller Bundle spoof-resistant options.
+All fixtures are synthetic / temporary / in-memory. No real Account, credential,
+authToken, TokenCache, Session, authenticator, Clone or device-private data was
+accessed or modified.
+
+Verification state:
+- Previous CI run 47890598301 failed at compile of AccountScopeAdmissionTest due
+  a mismatched timeout method invocation; the invocation was corrected.
+- The next run 47891529050 had remained in the Gradle step without final
+  conclusion being returned through the workflow job API.
+- Latest submitted head da6a783e7cefea916ccda015a369dfda46912607 has a new
+  workflow run 47892091092; its state was PENDING/QUEUED at this record update.
+- No source test on this latest head is marked VERIFIED until that exact-head
+  run succeeds and the clean-worktree step passes.
+- No test-results artifact has been uploaded by the workflow; do not infer
+  executed test counts from annotation counts.
+- Android instrumentation is still compile/package only; emulator/device
+  execution remains NOT RUN.
+
+C2.3 remains incomplete:
+- Notification cleanup remains blocked by hash-only integer IDs without an
+  injective host owner tag and post-restart ownership proof.
+- Activity/ActiveServices/UserSpace teardown, Jobs scheduler isolation,
+  host metadata and shortcut invalidation remain open.
+- Coordinator intentionally returns NOTIFICATION_HOOK_PENDING after verified
+  Location and AccountManager hooks. It cannot reach SUCCESS or DELETED while
+  required cleanup and independent verifier are incomplete.
+- Integrated Stage 9.44 T1-T100: NOT RUN.
+- Stage 9.10 contractual 37-case matrix: not 37/37 mapped/accepted.
+- API 27/current Android emulator and physical-device Binder/authenticator
+  validation: NOT RUN.
+
+Repository boundaries:
+- Fork main and ALEX5402 upstream main remain at the previously verified base.
+- VeyraVault main is untouched.
+- VeyraVault PR #4 remains OPEN / DRAFT / UNMERGED.
+- No release/signing/artifact upload/deployment/Telegram action ran.
+
+END ACCOUNTMANAGER ADMISSION / TOKEN / NESTED-LEASE CHECKPOINT

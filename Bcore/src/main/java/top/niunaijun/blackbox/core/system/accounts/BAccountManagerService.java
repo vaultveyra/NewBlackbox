@@ -153,16 +153,96 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         if (!AccountScopeResolver.isCurrent(scope)) {
             throw new SecurityException("AccountScope is stale or no longer ACTIVE");
         }
-        synchronized (mScopedAccountsLock) {
-            BUserAccounts accounts = mScopedUserAccountsMap.get(scope.key);
-            if (accounts == null) {
-                accounts = new BUserAccounts();
-                accounts.userId = scope.key.virtualUserId;
-                mScopedUserAccountsMap.put(scope.key, accounts);
-            } else if (accounts.userId != scope.key.virtualUserId) {
-                throw new IllegalStateException("Composite AccountScope userId mismatch");
+        synchronized (mCompositeTransactionLock) {
+            synchronized (mScopedAccountsLock) {
+                BUserAccounts accounts = mScopedUserAccountsMap.get(scope.key);
+                if (accounts == null) {
+                    accounts = new BUserAccounts();
+                    accounts.userId = scope.key.virtualUserId;
+                    mScopedUserAccountsMap.put(scope.key, accounts);
+                } else if (accounts.userId != scope.key.virtualUserId) {
+                    throw new IllegalStateException("Composite AccountScope userId mismatch");
+                }
+                return accounts;
             }
-            return accounts;
+        }
+    }
+
+    private interface AccountMutation {
+        boolean apply(BUserAccounts accounts);
+    }
+
+    /**
+     * Mutate one authenticated composite bucket and persist before success.
+     * Failed AtomicFile writes restore the same live bucket object from a deep
+     * Parcel snapshot so in-flight readers cannot observe uncommitted changes.
+     */
+    private boolean commitScopeMutation(AccountScope scope, BUserAccounts accounts,
+                                        AccountMutation mutation) {
+        if (scope == null || accounts == null || mutation == null) {
+            throw new IllegalArgumentException("AccountScope, bucket and mutation are required");
+        }
+        synchronized (mCompositeTransactionLock) {
+            if (!mCompositeStoreReady || mCompositeAccountStore == null
+                    || !AccountScopeResolver.isCurrent(scope)) {
+                throw new SecurityException("AccountScope is stale or composite store is unavailable");
+            }
+            BUserAccounts before = copyAccountBucket(accounts);
+            try {
+                boolean changed;
+                synchronized (accounts.lock) {
+                    changed = mutation.apply(accounts);
+                }
+                if (!changed) {
+                    return false;
+                }
+                Map<AccountScopeKey, BUserAccounts> candidate = new HashMap<>();
+                synchronized (mScopedAccountsLock) {
+                    if (mScopedUserAccountsMap.get(scope.key) != accounts) {
+                        throw new SecurityException("Composite account bucket was replaced");
+                    }
+                    candidate.putAll(mScopedUserAccountsMap);
+                }
+                mCompositeAccountStore.saveAll(candidate);
+                return true;
+            } catch (IOException | RuntimeException failure) {
+                restoreAccountBucket(accounts, before);
+                throw new IllegalStateException(
+                        "Composite AccountManager mutation was not committed", failure);
+            }
+        }
+    }
+
+    private BUserAccounts copyAccountBucket(BUserAccounts source) {
+        Parcel parcel = Parcel.obtain();
+        try {
+            synchronized (source.lock) {
+                source.writeToParcel(parcel, 0);
+                byte[] encoded = parcel.marshall();
+                Parcel copyParcel = Parcel.obtain();
+                try {
+                    copyParcel.unmarshall(encoded, 0, encoded.length);
+                    copyParcel.setDataPosition(0);
+                    BUserAccounts copy = BUserAccounts.CREATOR.createFromParcel(copyParcel);
+                    if (copy == null || copy.userId != source.userId) {
+                        throw new IllegalStateException("Could not snapshot composite account bucket");
+                    }
+                    return copy;
+                } finally {
+                    copyParcel.recycle();
+                }
+            }
+        } catch (RuntimeException failure) {
+            throw new IllegalStateException("Could not snapshot composite account bucket", failure);
+        } finally {
+            parcel.recycle();
+        }
+    }
+
+    private void restoreAccountBucket(BUserAccounts target, BUserAccounts snapshot) {
+        synchronized (target.lock) {
+            target.userId = snapshot.userId;
+            target.accounts = snapshot.accounts;
         }
     }
 
@@ -406,7 +486,7 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         }
         AccountScope scope = captureCallerScope(userId);
         BUserAccounts accounts = getUserAccounts(scope);
-        return removeAccountInternal(accounts, account);
+        return removeAccountInternal(scope, accounts, account);
     }
 
     @Override
@@ -421,37 +501,34 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
     public void invalidateAuthToken(String accountType, String authToken, int userId) throws RemoteException {
         AccountScope scope = captureCallerScope(userId);
         BUserAccounts accounts = getUserAccounts(scope);
+        if (accountType == null || authToken == null) {
+            return;
+        }
         ArrayList<Account> scopedAccounts = new ArrayList<>();
-        boolean changed = false;
-
-        synchronized (mCompositeTransactionLock) {
-            synchronized (accounts.lock) {
-                for (BAccount storedAccount : accounts.accounts) {
-                    if (storedAccount.account.type.equals(accountType)) {
-                        scopedAccounts.add(storedAccount.account);
-                        // Auth tokens are secrets; accountUserData is unrelated
-                        // user metadata and must never be touched here.
-                        if (storedAccount.authTokens.values().remove(authToken)) {
-                            changed = true;
-                        }
-                    }
-                }
-                if (changed) {
-                    saveAllAccounts();
+        commitScopeMutation(scope, accounts, bucket -> {
+            boolean removed = false;
+            for (BAccount entry : bucket.accounts) {
+                if (accountType.equals(entry.account.type)) {
+                    scopedAccounts.add(entry.account);
+                    removed |= entry.authTokens.values().remove(authToken);
                 }
             }
-
-            synchronized (mTokenCaches) {
-                Iterator<TokenCache> iterator = mTokenCaches.iterator();
-                while (iterator.hasNext()) {
-                    TokenCache cached = iterator.next();
-                    if (cached.userId == scope.key.virtualUserId
-                            && scope.key.virtualPackageName.equals(cached.packageName)
-                            && accountType.equals(cached.account.type)
-                            && scopedAccounts.contains(cached.account)
-                            && authToken.equals(cached.authToken)) {
-                        iterator.remove();
-                    }
+            return removed;
+        });
+        // Invalidate custom-token cache entries even where only the transient
+        // cache (rather than the persisted authTokens map) contains this token.
+        synchronized (mTokenCaches) {
+            Iterator<TokenCache> iterator = mTokenCaches.iterator();
+            while (iterator.hasNext()) {
+                TokenCache cached = iterator.next();
+                if (cached != null
+                        && cached.userId == scope.key.virtualUserId
+                        && scope.key.virtualPackageName.equals(cached.packageName)
+                        && cached.account != null
+                        && accountType.equals(cached.account.type)
+                        && scopedAccounts.contains(cached.account)
+                        && authToken.equals(cached.authToken)) {
+                    iterator.remove();
                 }
             }
         }
@@ -474,15 +551,16 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
     public void setAuthToken(Account account, String authTokenType, String authToken, int userId) throws RemoteException {
         Objects.requireNonNull(account, "account cannot be null");
         Objects.requireNonNull(authTokenType, "authTokenType cannot be null");
-
         AccountScope scope = captureCallerScope(userId);
         BUserAccounts accounts = getUserAccounts(scope);
-        if (accounts == null)
-            return;
-        synchronized (accounts.lock) {
-            accounts.getAuthToken(account).put(authTokenType, authToken);
-            saveAllAccounts();
-        }
+        commitScopeMutation(scope, accounts, bucket -> {
+            BAccount entry = bucket.getAccount(account);
+            if (entry == null) {
+                throw new IllegalArgumentException("Account does not exist in this composite scope");
+            }
+            entry.authTokens.put(authTokenType, authToken);
+            return true;
+        });
     }
 
     @Override
@@ -490,19 +568,21 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         Objects.requireNonNull(account, "account cannot be null");
         AccountScope scope = captureCallerScope(userId);
         BUserAccounts accounts = getUserAccounts(scope);
-        if (accounts == null)
-            return;
-        synchronized (accounts.lock) {
-            BAccount bAccount = accounts.getAccount(account);
-            bAccount.password = password;
-            bAccount.authTokens.clear();
-            saveAllAccounts();
-        }
+        commitScopeMutation(scope, accounts, bucket -> {
+            BAccount entry = bucket.getAccount(account);
+            if (entry == null) {
+                throw new IllegalArgumentException("Account does not exist in this composite scope");
+            }
+            entry.password = password;
+            entry.authTokens.clear();
+            return true;
+        });
         synchronized (mTokenCaches) {
             Iterator<TokenCache> iterator = mTokenCaches.iterator();
             while (iterator.hasNext()) {
                 TokenCache next = iterator.next();
-                if (next != null && scope.key.virtualPackageName.equals(next.packageName)
+                if (next != null
+                        && scope.key.virtualPackageName.equals(next.packageName)
                         && next.userId == scope.key.virtualUserId
                         && account.equals(next.account)) {
                     iterator.remove();
@@ -520,15 +600,16 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
     public void setUserData(Account account, String key, String value, int userId) throws RemoteException {
         if (key == null) throw new IllegalArgumentException("key is null");
         if (account == null) throw new IllegalArgumentException("account is null");
-
         AccountScope scope = captureCallerScope(userId);
         BUserAccounts accounts = getUserAccounts(scope);
-        if (accounts == null)
-            return;
-        synchronized (accounts.lock) {
-            accounts.getAccountUserData(account).put(key, value);
-            saveAllAccounts();
-        }
+        commitScopeMutation(scope, accounts, bucket -> {
+            BAccount entry = bucket.getAccount(account);
+            if (entry == null) {
+                throw new IllegalArgumentException("Account does not exist in this composite scope");
+            }
+            entry.accountUserData.put(key, value);
+            return true;
+        });
     }
 
     @Override
@@ -655,7 +736,7 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
                                 return;
                             }
                             saveAuthTokenToDatabase(
-                                    mAccounts, resultAccount, authTokenType, authToken);
+                                    scope, mAccounts, resultAccount, authTokenType, authToken);
                         }
                         long expiryMillis = result.getLong(
                                 AbstractAccountAuthenticator.KEY_CUSTOM_TOKEN_EXPIRY, 0L);
@@ -874,14 +955,20 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         }
     }
 
-    protected void saveAuthTokenToDatabase(BUserAccounts accounts, Account account, String
-                                           authTokenType, String authToken) {
-        if (accounts == null)
-            return;
-        synchronized (accounts.lock) {
-            accounts.getAuthToken(account).put(authTokenType, authToken);
-            saveAllAccounts();
+    protected void saveAuthTokenToDatabase(AccountScope scope, BUserAccounts accounts,
+                                           Account account, String authTokenType,
+                                           String authToken) {
+        if (scope == null || accounts == null || account == null) {
+            throw new IllegalArgumentException("AccountScope, bucket and account are required");
         }
+        commitScopeMutation(scope, accounts, bucket -> {
+            BAccount entry = bucket.getAccount(account);
+            if (entry == null) {
+                throw new IllegalArgumentException("Authenticator returned token for unknown account");
+            }
+            entry.authTokens.put(authTokenType, authToken);
+            return true;
+        });
     }
 
     protected String readCachedTokenInternal(
@@ -938,7 +1025,7 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         
         AccountScope scope = captureCallerScope(userId);
         BUserAccounts accounts = getUserAccounts(scope);
-        return addAccountInternal(accounts, account, password, extras,
+        return addAccountInternal(scope, accounts, account, password, extras,
                 (Map<String, Integer>) packageToVisibility);
     }
 
@@ -951,11 +1038,8 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         BUserAccounts userAccounts = getUserAccounts(scope);
         if (userAccounts == null)
             return false;
-        boolean changed = setAccountVisibility(account, packageName, newVisibility, userAccounts);
-        if (changed) {
-            saveAllAccounts();
-        }
-        return changed;
+        return commitScopeMutation(scope, userAccounts, bucket ->
+                setAccountVisibility(account, packageName, newVisibility, bucket));
     }
 
     @Override
@@ -1019,36 +1103,33 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
                 "unregisterAccountListener is fail-closed and unsupported");
     }
 
-    private boolean addAccountInternal(BUserAccounts accounts, Account account, String password,
-                                       Bundle extras, Map<String, Integer> packageToVisibility) {
-        if (accounts == null) {
-            accounts = new BUserAccounts();
+    private boolean addAccountInternal(AccountScope scope, BUserAccounts accounts,
+                                       Account account, String password, Bundle extras,
+                                       Map<String, Integer> packageToVisibility) {
+        if (scope == null || accounts == null || account == null) {
+            return false;
         }
-        synchronized (accounts.lock) {
-            BAccount bAccount = accounts.getAccount(account);
-            if (bAccount != null) {
-                Slog.d(TAG, "skipping since insertExtra failed for key " + account);
+        if (packageToVisibility != null) {
+            for (String targetPackage : packageToVisibility.keySet()) {
+                validateTargetPackage(scope, targetPackage);
+            }
+        }
+        return commitScopeMutation(scope, accounts, bucket -> {
+            if (bucket.getAccount(account) != null) {
                 return false;
             }
-            bAccount = accounts.addAccount(account);
-            bAccount.password = password;
+            BAccount entry = bucket.addAccount(account);
+            entry.password = password;
             if (extras != null) {
                 for (String key : extras.keySet()) {
-                    final String value = extras.getString(key);
-                    bAccount.insertExtra(key, value);
+                    entry.insertExtra(key, extras.getString(key));
                 }
             }
-
             if (packageToVisibility != null) {
-                for (Map.Entry<String, Integer> entry : packageToVisibility.entrySet()) {
-                    setAccountVisibility(account, entry.getKey() ,
-                            entry.getValue() ,
-                            accounts);
-                }
+                entry.visibility.putAll(packageToVisibility);
             }
-        }
-        saveAllAccounts();
-        return true;
+            return true;
+        });
     }
 
     private boolean setAccountVisibility(Account account, String packageName, int newVisibility, BUserAccounts accounts) {
@@ -1209,14 +1290,12 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         }
     }
 
-    private boolean removeAccountInternal(BUserAccounts accounts, Account account) {
-        synchronized (accounts.lock) {
-            boolean del = accounts.delAccount(account);
-            if (del) {
-                saveAllAccounts();
-            }
-            return del;
+    private boolean removeAccountInternal(AccountScope scope,
+                                          BUserAccounts accounts, Account account) {
+        if (scope == null || accounts == null || account == null) {
+            return false;
         }
+        return commitScopeMutation(scope, accounts, bucket -> bucket.delAccount(account));
     }
 
     private class RemoveAccountSession extends Session {
@@ -1252,7 +1331,7 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
                                 "AccountScope expired before account removal");
                         return;
                     }
-                    removeAccountInternal(mAccounts, mAccount);
+                    removeAccountInternal(mScope, mAccounts, mAccount);
                 }
                 IAccountManagerResponse response = getResponseAndClose();
                 if (response != null) {

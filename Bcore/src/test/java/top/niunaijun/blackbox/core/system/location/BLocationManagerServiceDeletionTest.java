@@ -183,6 +183,10 @@ public class BLocationManagerServiceDeletionTest {
         BLocationManagerService service = createService(
                 access, persistence, new QueuePoster(), new AtomicInteger());
         persistence.blockNextWrite();
+        // Capture the synchronization handles before the worker consumes and
+        // clears the one-shot barrier fields inside ConfigPersistence.write().
+        CountDownLatch writeStarted = persistence.writeStarted;
+        CountDownLatch allowWrite = persistence.allowWrite;
 
         AtomicReference<Throwable> writeFailure = new AtomicReference<>();
         Thread writer = new Thread(() -> {
@@ -195,12 +199,12 @@ public class BLocationManagerServiceDeletionTest {
         writer.start();
 
         assertTrue("writer must reach the AtomicFile barrier",
-                persistence.writeStarted.await(2, TimeUnit.SECONDS));
+                writeStarted.await(2, TimeUnit.SECONDS));
         assertEquals("uncommitted candidate must remain invisible",
                 BLocationManager.CLOSE_MODE,
                 service.getPattern(16, "com.example.alpha"));
 
-        persistence.allowWrite.countDown();
+        allowWrite.countDown();
         writer.join(2000L);
         assertFalse("config writer should finish after release", writer.isAlive());
         assertNull(writeFailure.get());

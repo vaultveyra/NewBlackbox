@@ -410,13 +410,11 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
     }
 
     @Override
+    @Override
     public void copyAccountToUser(IAccountManagerResponse response, Account account,
                                   int userFrom, int userTo) throws RemoteException {
-        // Only the engine's explicit internal capability may cross profiles.
-        // Ordinary virtual Binder callers are never authorized by supplied
-        // userFrom/userTo values and legacy numeric rows have no owner.
         throw new SecurityException(
-                "copyAccountToUser requires the internal composite-owner capability");
+                "copyAccountToUser requires the explicit internal composite-owner capability");
     }
 
     @Override
@@ -1679,6 +1677,10 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
 
         @Override
         public void onResult(Bundle result) {
+            if (!isScopeCurrent()) {
+                onError(AccountManager.ERROR_CODE_REMOTE_EXCEPTION, "AccountScope expired during callback");
+                return;
+            }
             mNumResults++;
             Intent intent = null;
             if (result != null) {

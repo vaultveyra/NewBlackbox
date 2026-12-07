@@ -54,24 +54,6 @@ public class BUserManager extends BlackManager<IBUserManagerService> {
         return null;
     }
 
-    public BUserInfo createUserWithNextId() {
-        try {
-            IBUserManagerService service = getService();
-            if (service != null) {
-                return service.createUserWithNextId();
-            }
-            Slog.w(TAG, "UserManager service is null, cannot allocate user ID");
-        } catch (DeadObjectException e) {
-            Slog.w(TAG, "UserManager service died during ID allocation", e);
-            clearServiceCache();
-        } catch (RemoteException e) {
-            Slog.e(TAG, "RemoteException in createUserWithNextId", e);
-        } catch (Exception e) {
-            Slog.e(TAG, "Unexpected error in createUserWithNextId", e);
-        }
-        return null;
-    }
-
     public void deleteUser(int userId) {
         try {
             IBUserManagerService service = getService();

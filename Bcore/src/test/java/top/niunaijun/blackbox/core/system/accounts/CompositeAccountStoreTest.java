@@ -1,6 +1,7 @@
 package top.niunaijun.blackbox.core.system.accounts;
 
 import android.accounts.Account;
+import android.os.Parcel;
 
 import org.junit.Rule;
 import org.junit.Test;
@@ -9,17 +10,31 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.zip.CRC32;
 
 import static org.junit.Assert.*;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 35)
 public class CompositeAccountStoreTest {
+    private static final int MAGIC = 0x56564153;
+    private static final int VERSION = 1;
+
     @Rule
     public TemporaryFolder temporaryFolder = new TemporaryFolder();
 
@@ -115,7 +130,7 @@ public class CompositeAccountStoreTest {
         File root = temporaryFolder.getRoot();
         File legacy = new File(root, "accounts.conf");
         byte[] legacyBytes = new byte[]{0, 1, 2, 3, 10, 13, -1, 99};
-        try (java.io.FileOutputStream output = new java.io.FileOutputStream(legacy)) {
+        try (FileOutputStream output = new FileOutputStream(legacy)) {
             output.write(legacyBytes);
         }
 
@@ -125,7 +140,7 @@ public class CompositeAccountStoreTest {
                 new AccountScopeKey("com.example.alpha", 4),
                 accountBucket(4, "synthetic", "pw", "token")));
 
-        assertArrayEquals(legacyBytes, readAll(legacy));
+        assertArrayEquals(legacyBytes, Files.readAllBytes(legacy.toPath()));
         assertFalse(new File(root, "accounts.conf.bak").exists());
     }
 
@@ -137,7 +152,7 @@ public class CompositeAccountStoreTest {
     }
 
     @Test
-    public void corruptMagicVersionChecksumAndTruncationFailClosed() throws Exception {
+    public void corruptMagicVersionLengthChecksumAndTruncationFailClosed() throws Exception {
         MemoryStorage storage = new MemoryStorage();
         File file = new File(temporaryFolder.getRoot(), "memory-scopes.bin");
         CompositeAccountStore store = new CompositeAccountStore(file, storage);
@@ -156,13 +171,31 @@ public class CompositeAccountStoreTest {
         storage.bytes = badVersion;
         assertLoadFails(file, storage);
 
+        byte[] badLength = valid.clone();
+        badLength[11] ^= 0x01;
+        storage.bytes = badLength;
+        assertLoadFails(file, storage);
+
         byte[] badCrc = valid.clone();
-        badCrc[badCrc.length - 1] ^= 1;
+        badCrc[19] ^= 1;
         storage.bytes = badCrc;
         assertLoadFails(file, storage);
 
         storage.bytes = Arrays.copyOf(valid, valid.length - 1);
         assertLoadFails(file, storage);
+
+        byte[] trailing = Arrays.copyOf(valid, valid.length + 1);
+        trailing[trailing.length - 1] = 0x55;
+        storage.bytes = trailing;
+        assertLoadFails(file, storage);
+    }
+
+    @Test
+    public void duplicateCompositeKeysFailClosedOnDecode() throws Exception {
+        MemoryStorage storage = new MemoryStorage(duplicateRecordFile());
+        CompositeAccountStore store = new CompositeAccountStore(
+                new File(temporaryFolder.getRoot(), "duplicate.bin"), storage);
+        assertLoadFails(store);
     }
 
     @Test
@@ -207,24 +240,9 @@ public class CompositeAccountStoreTest {
 
     @Test
     public void invalidPackageAndMismatchingNestedUserIdAreRejected() throws Exception {
-        try {
-            new AccountScopeKey("", 1);
-            fail("empty package must be rejected");
-        } catch (IllegalArgumentException expected) {
-            // Expected.
-        }
-        try {
-            new AccountScopeKey("x".repeat(256), 1);
-            fail("oversized package must be rejected");
-        } catch (IllegalArgumentException expected) {
-            // Expected.
-        }
-        try {
-            new AccountScopeKey("com.example.alpha", -1);
-            fail("negative userId must be rejected");
-        } catch (IllegalArgumentException expected) {
-            // Expected.
-        }
+        assertInvalidKey("", 1);
+        assertInvalidKey("x".repeat(256), 1);
+        assertInvalidKey("com.example.alpha", -1);
 
         CompositeAccountStore store = new CompositeAccountStore(
                 new File(temporaryFolder.getRoot(), "scope-mismatch.bin"));
@@ -237,30 +255,138 @@ public class CompositeAccountStoreTest {
         }
     }
 
-    private static void assertLoadFails(File file, MemoryStorage storage) throws Exception {
+    @Test
+    public void recordsAreSerializedInDeterministicCompositeKeyOrder() throws Exception {
+        MemoryStorage firstStorage = new MemoryStorage();
+        CompositeAccountStore first = new CompositeAccountStore(
+                new File(temporaryFolder.getRoot(), "ordered-first.bin"), firstStorage);
+        first.saveAll(map(
+                new AccountScopeKey("com.example.zeta", 9), accountBucket(9, "z", "z", "z"),
+                new AccountScopeKey("com.example.alpha", 2), accountBucket(2, "a", "a", "a")));
+
+        MemoryStorage secondStorage = new MemoryStorage();
+        CompositeAccountStore second = new CompositeAccountStore(
+                new File(temporaryFolder.getRoot(), "ordered-second.bin"), secondStorage);
+        second.saveAll(map(
+                new AccountScopeKey("com.example.alpha", 2), accountBucket(2, "a", "a", "a"),
+                new AccountScopeKey("com.example.zeta", 9), accountBucket(9, "z", "z", "z")));
+
+        assertArrayEquals(firstStorage.bytes, secondStorage.bytes);
+    }
+
+    @Test
+    public void separateStoreInstancesSerializeAtomicWritesForOnePath() throws Exception {
+        File file = new File(temporaryFolder.getRoot(), "shared-store.bin");
+        CompositeAccountStore first = new CompositeAccountStore(file);
+        CompositeAccountStore second = new CompositeAccountStore(file);
+        int workers = 2;
+        ExecutorService executor = Executors.newFixedThreadPool(workers);
+        CountDownLatch start = new CountDownLatch(1);
         try {
-            new CompositeAccountStore(file, storage).loadAll();
+            Future<?> a = executor.submit(() -> {
+                if (!start.await(5, TimeUnit.SECONDS)) {
+                    throw new AssertionError("start timeout");
+                }
+                first.saveAll(map(
+                        new AccountScopeKey("com.example.alpha", 1),
+                        accountBucket(1, "a", "a", "a")));
+                return null;
+            });
+            Future<?> b = executor.submit(() -> {
+                if (!start.await(5, TimeUnit.SECONDS)) {
+                    throw new AssertionError("start timeout");
+                }
+                second.saveAll(map(
+                        new AccountScopeKey("com.example.beta", 2),
+                        accountBucket(2, "b", "b", "b")));
+                return null;
+            });
+            start.countDown();
+            a.get(20, TimeUnit.SECONDS);
+            b.get(20, TimeUnit.SECONDS);
+        } finally {
+            executor.shutdownNow();
+        }
+
+        CompositeAccountStore reopened = new CompositeAccountStore(file);
+        Map<AccountScopeKey, BUserAccounts> decoded = reopened.loadAll();
+        assertEquals(1, decoded.size());
+        assertTrue(decoded.containsKey(new AccountScopeKey("com.example.alpha", 1))
+                || decoded.containsKey(new AccountScopeKey("com.example.beta", 2)));
+    }
+
+    private static void assertInvalidKey(String packageName, int userId) {
+        try {
+            new AccountScopeKey(packageName, userId);
+            fail("invalid composite key must be rejected");
+        } catch (IllegalArgumentException expected) {
+            // Expected.
+        }
+    }
+
+    private static void assertLoadFails(File file, MemoryStorage storage) throws Exception {
+        assertLoadFails(new CompositeAccountStore(file, storage));
+    }
+
+    private static void assertLoadFails(CompositeAccountStore store) throws Exception {
+        try {
+            store.loadAll();
             fail("corrupt composite store must fail closed");
         } catch (IOException expected) {
             // Expected.
         }
     }
 
-    private static byte[] readAll(File file) throws IOException {
-        try (java.io.FileInputStream input = new java.io.FileInputStream(file);
-             java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream()) {
-            byte[] buffer = new byte[512];
-            int count;
-            while ((count = input.read(buffer)) != -1) {
-                output.write(buffer, 0, count);
-            }
-            return output.toByteArray();
+    private static byte[] bucketBytes(int userId) {
+        Parcel parcel = Parcel.obtain();
+        try {
+            accountBucket(userId, "duplicate", "password", "token")
+                    .writeToParcel(parcel, 0);
+            return parcel.marshall();
+        } finally {
+            parcel.recycle();
         }
+    }
+
+    private static byte[] duplicateRecordFile() throws Exception {
+        ByteArrayOutputStream payloadBytes = new ByteArrayOutputStream();
+        DataOutputStream payload = new DataOutputStream(payloadBytes);
+        payload.writeInt(2);
+        byte[] packageBytes = "com.example.duplicate".getBytes(StandardCharsets.UTF_8);
+        byte[] bucket = bucketBytes(5);
+        for (int i = 0; i < 2; i++) {
+            payload.writeInt(packageBytes.length);
+            payload.write(packageBytes);
+            payload.writeInt(5);
+            payload.writeInt(bucket.length);
+            payload.write(bucket);
+        }
+        payload.flush();
+        byte[] body = payloadBytes.toByteArray();
+        CRC32 crc = new CRC32();
+        crc.update(body);
+
+        ByteArrayOutputStream fileBytes = new ByteArrayOutputStream();
+        DataOutputStream file = new DataOutputStream(fileBytes);
+        file.writeInt(MAGIC);
+        file.writeInt(VERSION);
+        file.writeInt(body.length);
+        file.writeLong(crc.getValue());
+        file.write(body);
+        file.flush();
+        return fileBytes.toByteArray();
     }
 
     private static final class MemoryStorage implements CompositeAccountStore.Storage {
         byte[] bytes;
         boolean failNextWrite;
+
+        MemoryStorage() {
+        }
+
+        MemoryStorage(byte[] initial) {
+            bytes = initial.clone();
+        }
 
         @Override
         public byte[] read(File file) {

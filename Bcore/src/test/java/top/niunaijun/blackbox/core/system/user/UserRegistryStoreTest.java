@@ -43,6 +43,13 @@ public class UserRegistryStoreTest {
         assertEquals(UserRegistryStore.ADMISSION_REJECTED,
                 store.reserveExplicitUserId(8));
         assertEquals(10, store.reserveNextUserId());
+
+        UserRegistryStore restarted = new UserRegistryStore(file);
+        restarted.loadOrMigrate(Arrays.asList(0, 3, 7, 11),
+                Arrays.asList(2, 9, 15));
+        // Existing registry is authoritative; migration does not silently
+        // rewrite it from newly-discovered legacy evidence.
+        assertEquals(10, restarted.getHighWaterUserId());
     }
 
     @Test
@@ -173,6 +180,9 @@ public class UserRegistryStoreTest {
 
         assertTrue(store.updateDeletionProgress(4, started.operationId,
                 BUserDeletionResult.STAGE_PROCESSES_STOPPED));
+        assertFalse(store.updateDeletionProgress(4, started.operationId,
+                BUserDeletionResult.STAGE_RUNTIME_STOPPED == 2
+                        ? BUserDeletionResult.STAGE_NONE : BUserDeletionResult.STAGE_IDENTITY_RESERVED));
         assertFalse(store.markDeletedAfterVerification(4, started.operationId));
         assertTrue(store.markDeletionRetryable(4, started.operationId,
                 BUserDeletionResult.STAGE_PROCESSES_STOPPED,
@@ -189,6 +199,11 @@ public class UserRegistryStoreTest {
         assertFalse(restarted.isUserActive(4));
         assertEquals(BUserLifecycleState.DELETED,
                 restarted.getRecord(4).lifecycleCode);
+        assertFalse(restarted.markUserActive(4));
+        assertEquals(UserRegistryStore.ADMISSION_REJECTED,
+                restarted.reserveExplicitUserId(4));
+        assertFalse(restarted.updateDeletionProgress(4, started.operationId,
+                BUserDeletionResult.STAGE_VERIFIED));
     }
 
     @Test

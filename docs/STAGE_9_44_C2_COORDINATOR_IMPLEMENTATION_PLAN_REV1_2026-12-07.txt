@@ -1630,3 +1630,46 @@ Status:
   treat this documentation update as a test or implementation pass.
 
 END JOB OWNER STORE PROCESS-BOUNDARY GATE
+
+
+----------------------------------------------------------------------
+9.R.5 EXTENDED JOB OWNER STORE SUITE — EXACT-SHA CI VERIFIED
+----------------------------------------------------------------------
+
+Exact production/test source SHA:
+37668370612e5505a8b90a7973f70cb6fd8ea3bf
+
+- JobOwnerStoreTest source inventory on this SHA: 18 @Test methods.
+  This is source inventory, not a separately report-derived execution count.
+- GitHub Actions run 47903281488, run number 158, attempt 2, Job
+  146925884991: SUCCESS.
+- The first attempt of the same run was cancelled during SDK/NDK installation
+  before Gradle. Attempt 2 completed SDK/NDK installation, both JVM unit-test
+  tasks, all configured Debug assembly tasks, and the final clean-worktree
+  assertion successfully.
+- Successful Gradle task set:
+  :Bcore:testDebugUnitTest
+  :app:testDebugUnitTest
+  :Bcore:assembleDebug
+  :app:assembleDebug
+  :app:assembleDebugAndroidTest
+  :black-reflection:assemble
+  :compiler:assemble
+- No test count is claimed from a JUnit report because this workflow does not
+  upload one. The task result is a successful exact-source CI outcome.
+- This upgrades the extended Store source suite on the exact SHA above from
+  PENDING to CI VERIFIED. It does not validate documentation commits as source
+  changes; they contain no production/test source changes.
+
+Acceptance disposition:
+- Store-level persistence, admission, bounds, null-snapshot, same-process
+  multi-instance concurrency, real AtomicFile roundtrip and host-ID wraparound
+  have source tests present on the exact CI-green SHA.
+- The new process-boundary gate in Addendum 9.T remains a required integration
+  architecture constraint, not a completed implementation.
+- JobOwnerStore remains unconnected to BJobManagerService, ProcessManager,
+  host JobScheduler, ProxyJobService/AppJobServiceDispatcher and C2.3 teardown.
+- No real Host or virtual Job was scheduled/cancelled/queried; no Clone,
+  account/session/token or device-private data was accessed or changed.
+
+END EXTENDED JOB OWNER STORE CI VERIFIED CHECKPOINT

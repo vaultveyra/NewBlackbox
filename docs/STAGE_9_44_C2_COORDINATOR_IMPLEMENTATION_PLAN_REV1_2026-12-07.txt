@@ -1259,3 +1259,111 @@ Disposition:
   JOB-SLOT-01..10, exact-head CI and independent host JobScheduler readback pass.
 
 END JOB PROXY SLOT / CALLBACK BOOTSTRAP / FAIL-CLOSED CONTRACT
+
+
+----------------------------------------------------------------------
+9.R DURABLE JOB OWNER LEDGER — STORE-ONLY IMPLEMENTATION CONTRACT
+----------------------------------------------------------------------
+
+Scope of this increment:
+Implement only the durable synthetic-testable ownership ledger. Do not yet
+wire it to IJobScheduler, ProxyJobService, ProcessManager or the deletion
+coordinator. A green store test is not a Jobs teardown hook.
+
+Durable record model:
+Each scheduled virtual job is identified by the exact key:
+(virtualUserId, virtualPackageName, processName, originalJobId).
+
+Each persisted entry carries:
+- hostJobId: globally unique within this host application's JobScheduler UID;
+- virtualUserId (nonnegative);
+- virtualPackageName (nonempty, bounded UTF-8);
+- processName (nonempty, bounded UTF-8);
+- originalJobId (nonnegative);
+- proxyBpid (0 <= bpid < ProxyManifest.FREE_COUNT);
+- slotLeaseGeneration (positive, monotonically increasing);
+- state: RESERVED/PENDING_HOST_SCHEDULE, ACTIVE, or CANCEL_PENDING.
+
+Process-slot lease rules:
+1. One bpid can be leased by only one exact (userId, packageName, processName)
+   owner at a time, regardless of how many originalJobIds it owns.
+2. Multiple jobs belonging to the same exact process owner may share the same
+   slotLeaseGeneration and proxyBpid.
+3. A different owner cannot reserve an already leased bpid.
+4. Removing one job never releases the bpid while another record references the
+   same exact owner + generation.
+5. The bpid can be reused only after every job record for that lease has been
+   removed following host-side absence proof. Reuse creates a strictly newer
+   slotLeaseGeneration.
+6. ProcessRecord.processIncarnationId is not persisted as if it were stable.
+   A process restart creates a new runtime incarnation; the durable slot lease
+   identifies the owner to which that reserved proxy process may be rebound.
+
+Host Job ID rules:
+- Allocate only nonnegative IDs from a reserved high range, and skip every
+  ID already present in either the durable ledger or the host JobScheduler
+  pending-job snapshot supplied by the caller.
+- Never allocate by a hash of the owner tuple.
+- Allocation is monotonic within the configured range, wrap-safe and fails
+  closed if no safe ID is available.
+- The host JobScheduler snapshot must include native host jobs and all
+  virtual jobs visible to this host UID. The ledger alone is not authoritative
+  for whether an ID is free.
+
+Persistence:
+- Store is a versioned binary file separate from accounts.conf,
+  account-scopes.bin, user-registry.bin and all per-user app data.
+- Use AtomicFile replacement, bounded counts/strings, strict schema/state
+  validation, CRC32 corruption detection and independent readback after every
+  write.
+- Any invalid header/version/checksum/record, truncated file, duplicate host
+  ID, duplicate logical owner key, duplicate bpid lease with different owner,
+  invalid generation or failed readback must fail closed; never silently reset.
+- The store provides injected Storage for deterministic write/readback fault
+  tests; production uses Android AtomicFile.
+- The store must never open, parse, migrate or touch accounts.conf.
+
+Required API/test behavior:
+- reserveJob(owner, bpid, externallyOccupiedHostIds) atomically reserves a
+  unique host ID and slot lease, returning a RESERVED entry.
+- markHostScheduled(hostJobId) may transition RESERVED -> ACTIVE only after
+  the caller has independently confirmed host JobScheduler success/readback.
+- rollbackUnscheduled(hostJobId) may remove only RESERVED entries after the
+  caller proves the host ID is absent.
+- markCancelPending(hostJobId) retains the ownership record and slot.
+- removeAfterHostAbsence(hostJobId, verifiedAbsent) removes only when
+  verifiedAbsent == true; false keeps the record.
+- removeUserAfterHostAbsence(userId, verifiedAbsentHostIds) removes only
+  the exact target user's entries and only if every target host ID appears
+  in the verified-absent set. Sibling users and host jobs remain.
+- lookups by hostJobId and exact owner key are unambiguous.
+- isBpidReserved(bpid) is true whenever any durable entry retains that slot.
+
+Mandatory store-only synthetic cases:
+- JOB-STORE-01: duplicate original job IDs under U and V allocate distinct
+  host IDs and never overwrite.
+- JOB-STORE-02: same bpid cannot be leased by another package/process/user.
+- JOB-STORE-03: same owner + bpid reuses its lease generation across multiple
+  jobs; removing one job retains reservation.
+- JOB-STORE-04: final verified removal frees bpid; subsequent different owner
+  receives a newer generation.
+- JOB-STORE-05: host IDs in the externally occupied set are skipped.
+- JOB-STORE-06: duplicate host ID / duplicate owner key is rejected.
+- JOB-STORE-07: atomic write failure preserves prior committed bytes/state.
+- JOB-STORE-08: failed/false readback never reports commit/removal success.
+- JOB-STORE-09: corrupt magic/version/checksum/truncation/invalid state fails
+  closed and does not reset or reuse IDs.
+- JOB-STORE-10: restart round-trip preserves entries, next host ID and slot
+  generation.
+- JOB-STORE-11: exact-user purge requires absence proof for every target ID,
+  preserves sibling entries and is idempotent.
+- JOB-STORE-12: bounds, negative IDs, empty identities and generation overflow
+  reject safely.
+
+Acceptance limit:
+This increment may mark only the durable Job owner ledger tests as covered.
+It does not implement host schedule/cancel, JobParameters callback translation,
+cold process bootstrap, slot allocator integration or deletion cleanup. The
+Jobs hook remains NOT IMPLEMENTED / NOT VERIFIED.
+
+END DURABLE JOB OWNER LEDGER CONTRACT

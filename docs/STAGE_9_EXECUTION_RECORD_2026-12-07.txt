@@ -1889,3 +1889,57 @@ Disposition:
 - Stage 9.44 C2.3 Jobs teardown remains NOT IMPLEMENTED / NOT VERIFIED.
 
 END JOB OWNER STORE PROCESS-BOUNDARY AUDIT
+
+
+======================================================================
+48. EXTENDED JOB OWNER STORE SUITE — EXACT-SHA CI VERIFIED
+Date: 2026-12-07
+
+Exact source/test SHA:
+37668370612e5505a8b90a7973f70cb6fd8ea3bf
+
+- JobOwnerStoreTest contains 18 @Test methods on this source SHA.
+  This is source inventory only; no JUnit report-derived execution count is
+  available from the workflow.
+- GitHub Actions run 47903281488 / run #158 / attempt 2 completed SUCCESS.
+- Job 146925884991: SUCCESS.
+- Attempt 1 was cancelled during SDK/NDK installation and never reached Gradle.
+  Attempt 2 retried that Job and completed successfully.
+- Successful required tasks:
+  :Bcore:testDebugUnitTest
+  :app:testDebugUnitTest
+  :Bcore:assembleDebug
+  :app:assembleDebug
+  :app:assembleDebugAndroidTest
+  :black-reflection:assemble
+  :compiler:assemble
+- The final clean-worktree check also completed successfully.
+- This is exact-source CI verification for the extended Store code and tests
+  present at 3766837...; it supersedes the earlier PENDING CI entries for this
+  exact source suite. No claim is made about a report-derived test execution
+  count.
+
+Plan status committed first:
+- 37041495fab3da0d0cfe4d65765857760c16e5eb
+- The C2 plan addendum 9.R.5 records this exact-SHA green checkpoint.
+- Addendum 9.T process-boundary requirements remain mandatory for future
+  service integration.
+
+Still NOT IMPLEMENTED / NOT VERIFIED:
+- JobOwnerStore load/ownership inside BJobManagerService.systemReady.
+- Immutable reserved-bpid snapshot handoff to ProcessManager.
+- Host JobScheduler ID namespace exclusivity and schedule/cancel/readback.
+- Reverse hostJobId callback lookup and cold-process owner bootstrap.
+- Safe enqueue/schedule/cancel/cancelAll behavior without raw-ID/global fallback.
+- C2.3 Jobs teardown integration and verified deletion-coordinator hook.
+- Physical-device and multi-process runtime validation.
+
+Preservation:
+- No production source changed in this checkpoint; documentation only.
+- No real Host/virtual Job, Clone, account/session/token or device-private data
+  was accessed or modified.
+- Fork main, upstream main and VeyraVault main remain unchanged; PR #4 remains
+  open, Draft and unmerged.
+- No signing, release, artifact upload, deployment or Telegram step ran.
+
+END EXTENDED JOB OWNER STORE CI VERIFIED CHECKPOINT

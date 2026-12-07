@@ -473,6 +473,19 @@ public class BUserManagerService extends IBUserManagerService.Stub implements IS
         }
     }
 
+    public boolean isDeletionInProgress(int userId) {
+        UserRegistryStore registry = mRegistry;
+        if (userId < 0 || !mRegistryReady || registry == null) {
+            return false;
+        }
+        try {
+            return registry.isUserDeletionInProgress(userId);
+        } catch (IOException e) {
+            Log.e(TAG, "Deletion lifecycle lookup failed closed for user " + userId, e);
+            return false;
+        }
+    }
+
     private ArrayList<BUserInfo> snapshotUsers() {
         synchronized (mUserLock) {
             synchronized (mUsers) {

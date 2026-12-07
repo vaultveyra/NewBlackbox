@@ -151,6 +151,21 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         if (scope == null || !mCompositeStoreReady || mCompositeAccountStore == null) {
             throw new SecurityException("No valid composite AccountScope");
         }
+        try {
+            // Gate admission precedes both map lookup and lazy bucket creation.
+            // A deletion that closes this user's gate can therefore never be
+            // followed by a late AccountManager map resurrection.
+            return AccountScopeAdmission.runWithSystemLease(
+                    scope, () -> getUserAccountsWhileAdmitted(scope));
+        } catch (RuntimeException failure) {
+            throw failure;
+        } catch (Exception failure) {
+            throw new IllegalStateException(
+                    "Could not admit composite AccountManager bucket lookup", failure);
+        }
+    }
+
+    private BUserAccounts getUserAccountsWhileAdmitted(AccountScope scope) {
         if (!AccountScopeResolver.isCurrent(scope)) {
             throw new SecurityException("AccountScope is stale or no longer ACTIVE");
         }
@@ -1932,7 +1947,6 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
             }
         }
 
-        @Override
         protected void handleResultInScope(Bundle result) {
             if (!isScopeCurrent()) {
                 onError(AccountManager.ERROR_CODE_REMOTE_EXCEPTION, "AccountScope expired during callback");

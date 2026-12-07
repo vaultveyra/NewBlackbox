@@ -1202,3 +1202,59 @@ Protected boundaries:
 - No signing, release, upload, deployment or Telegram action occurred.
 
 END JOBSCHEDULER OWNERSHIP AUDIT CHECKPOINT
+
+
+======================================================================
+34. ACTIVITYMANAGER / USERSPACE SOURCE AUDIT
+Date: 2026-12-07
+Reviewed source head: da6a783e7cefea916ccda015a369dfda46912607
+Review type: read-only source inspection on isolated Engine branch.
+
+Confirmed structures and risks:
+- BActivityManagerService.mUserSpace is keyed by userId, and each UserSpace
+  contains ActiveServices, ActivityStack and an IBinder -> PendingIntentRecord
+  map. There is no result-bearing exact-user deletion hook or independent
+  teardown verifier.
+- BActivityManagerService entrypoints routinely call getOrCreateSpaceLocked().
+  Removing mUserSpace[userId] without wrapping all entrypoints can permit a
+  later request/callback to recreate the target space.
+- ActiveServices.startService enqueues Context.startService from a detached
+  Thread. The parent Binder call can return while the host ProxyService start
+  is still pending. The service records and connected Binder records do not yet
+  provide a proven exact-user stop/wait/readback protocol.
+- ActivityStack tracks host task IDs, ActivityRecord collections and
+  mLaunchingActivities with delayed Handler timeout messages. Exact target
+  teardown must cancel the pending messages, finish only target-user activity
+  records, and avoid broad host task operations.
+- PendingIntentRecord stores only uid/packageName. Clearing its in-memory map
+  cannot establish host IntentSender/PendingIntent revocation or the absence
+  of late callbacks.
+
+Governance:
+- C2 plan Addendum 9.P was committed before any ActivityManager source change.
+- It freezes exact-user admission, detached service-start cancellation/drain,
+  per-user ActivityStack and ActiveServices purge, launch timeout cancellation,
+  PendingIntent ownership/revocation, process-stop ordering, host readback and
+  AM-DEL-01..12 synthetic acceptance.
+- No ActivityManager or service source was modified in this checkpoint.
+- No real activity, pending intent, host service or user process was stopped,
+  cancelled or inspected at runtime.
+
+Current Stage 9.44 blockers:
+- AccountManager exact-head CI retry still in progress at last check.
+- Jobs scheduler teardown remains NOT IMPLEMENTED / NOT VERIFIED under
+  Addendum 9.O.
+- Activity/ActiveServices/UserSpace teardown remains NOT IMPLEMENTED /
+  NOT VERIFIED under Addendum 9.P.
+- Notification ownership/collision barrier remains unresolved under Addendum
+  9.K; no ambiguous host notification may be cancelled.
+- Host metadata and shortcut invalidation remain open.
+- Integrated Stage 9.44 T1-T100 and live/device validation remain NOT RUN.
+
+Protected boundaries and data preservation:
+- No legacy accounts.conf or real account/session/token data was accessed.
+- No real Clone cleanup, process stop, notification cancellation, PendingIntent
+  revocation, release, signing, upload, deployment or Telegram action occurred.
+- Fork main, upstream main, VeyraVault main and PR #4 remain untouched.
+
+END ACTIVITYMANAGER / USERSPACE SOURCE AUDIT

@@ -514,8 +514,114 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
 
     @Override
     public InstallResult installPackageAsUser(String file, InstallOption option, int userId) {
-        synchronized (mInstallLock) {
-            return installPackageAsUserLocked(file, option, userId);
+        long startedAt = System.currentTimeMillis();
+        InstallResult result = new InstallResult();
+        File apkFile = null;
+        boolean temporaryApk = false;
+        try {
+            if (option == null || TextUtils.isEmpty(file)) {
+                return result.installError("Invalid APK source or install option.");
+            }
+            if (userId < 0 && userId != BUserHandle.USER_ALL) {
+                return result.installError("Invalid virtual user ID.");
+            }
+
+            // Copy remote/content URI input to a temporary file and complete
+            // all archive, host-package, ABI and parser checks before reserving
+            // a real virtual-user ID or acquiring mInstallLock.
+            if (option.isFlag(InstallOption.FLAG_URI_FILE)) {
+                apkFile = new File(BEnvironment.getCacheDir(),
+                        UUID.randomUUID().toString() + ".apk");
+                InputStream input = BlackBoxCore.getContext()
+                        .getContentResolver().openInputStream(Uri.parse(file));
+                if (input == null) {
+                    return result.installError("Unable to open APK source.");
+                }
+                try (InputStream source = input) {
+                    FileUtils.copyFile(source, apkFile);
+                }
+                temporaryApk = true;
+            } else {
+                apkFile = new File(file);
+                if (!apkFile.isFile()) {
+                    return result.installError("APK file does not exist.");
+                }
+            }
+
+            PackageInfo archiveInfo = BlackBoxCore.getPackageManager()
+                    .getPackageArchiveInfo(apkFile.getAbsolutePath(), 0);
+            if (archiveInfo == null || archiveInfo.packageName == null) {
+                return result.installError(
+                        "Unable to read APK package information. Please check the APK file.");
+            }
+
+            String packageName = archiveInfo.packageName;
+            if (packageName.equals(BlackBoxCore.getHostPkg())) {
+                return result.installError(
+                        "Cannot clone BlackBox app from within BlackBox. This would create infinite recursion and is not allowed for security reasons.");
+            }
+            if (!AbiUtils.isSupport(apkFile)) {
+                String label = archiveInfo.applicationInfo == null
+                        ? packageName
+                        : String.valueOf(archiveInfo.applicationInfo.loadLabel(
+                                BlackBoxCore.getPackageManager()));
+                return result.installError(packageName,
+                        label + "\n" + (BlackBoxCore.is64Bit()
+                                ? "The box does not support 32-bit Application"
+                                : "The box does not support 64-bit Application"));
+            }
+
+            PackageParser.Package parsedPackage = parserApk(apkFile.getAbsolutePath());
+            if (parsedPackage == null || parsedPackage.packageName == null) {
+                return result.installError("APK parser could not read the package.");
+            }
+            if (!packageName.equals(parsedPackage.packageName)) {
+                return result.installError("APK archive/parser package identity mismatch.");
+            }
+            if (option.isFlag(InstallOption.FLAG_SYSTEM)) {
+                try {
+                    PackageInfo installedSystemPackage = BlackBoxCore.getPackageManager()
+                            .getPackageInfo(packageName, 0);
+                    parsedPackage.applicationInfo = installedSystemPackage.applicationInfo;
+                } catch (PackageManager.NameNotFoundException e) {
+                    return result.installError(
+                            "System package is not present on the host device: " + packageName);
+                }
+            }
+            result.packageName = parsedPackage.packageName;
+
+            // USER_ALL is a package-manager system-install selector, not a
+            // virtual profile identity. It intentionally bypasses the user
+            // registry and retains the legacy global preinstall behavior.
+            if (userId != BUserHandle.USER_ALL) {
+                if (!sUserManager.exists(userId)) {
+                    BUserInfo admitted = sUserManager.createUser(userId);
+                    if (admitted == null) {
+                        return result.installError(
+                                "Virtual user admission failed. Select an ACTIVE profile or create one first.");
+                    }
+                }
+                if (!sUserManager.exists(userId)) {
+                    return result.installError(
+                            "Virtual user is not ACTIVE; package installation was rejected.");
+                }
+            }
+
+            synchronized (mInstallLock) {
+                if (userId != BUserHandle.USER_ALL && !sUserManager.exists(userId)) {
+                    return result.installError(
+                            "Virtual user is no longer ACTIVE; package installation was rejected.");
+                }
+                return installPreparedPackageLocked(parsedPackage, option, userId, result);
+            }
+        } catch (Throwable t) {
+            Slog.e(TAG, "installPackageAsUser failed during preflight or installation", t);
+            return result.installError("APK installation failed: " + t.getMessage());
+        } finally {
+            if (temporaryApk && apkFile != null) {
+                FileUtils.deleteDir(apkFile);
+            }
+            Slog.d(TAG, "install finish: " + (System.currentTimeMillis() - startedAt) + "ms");
         }
     }
 
@@ -598,6 +704,14 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
 
     @Override
     public boolean isInstalled(String packageName, int userId) {
+        if (userId == BUserHandle.USER_ALL) {
+            // USER_ALL is the legacy system-preinstall selector, not an
+            // ACTIVE virtual-user ID.
+            synchronized (mPackages) {
+                BPackageSettings ps = mPackages.get(packageName);
+                return ps != null && ps.getInstalled(BUserHandle.USER_ALL);
+            }
+        }
         if (!sUserManager.exists(userId)) return false;
         synchronized (mPackages) {
             BPackageSettings ps = mPackages.get(packageName);
@@ -645,84 +759,36 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
         }
     }
 
-    private InstallResult installPackageAsUserLocked(String file, InstallOption option, int userId) {
-        long l = System.currentTimeMillis();
-        InstallResult result = new InstallResult();
-        File apkFile = null;
-        try {
-            if (!sUserManager.exists(userId)) {
-                sUserManager.createUser(userId);
-            }
-            if (option.isFlag(InstallOption.FLAG_URI_FILE)) {
-                apkFile = new File(BEnvironment.getCacheDir(), UUID.randomUUID().toString() + ".apk");
-                InputStream inputStream = BlackBoxCore.getContext().getContentResolver().openInputStream(Uri.parse(file));
-                FileUtils.copyFile(inputStream, apkFile);
-            } else {
-                apkFile = new File(file);
-            }
-
-
-
-            PackageInfo packageArchiveInfo = BlackBoxCore.getPackageManager().getPackageArchiveInfo(apkFile.getAbsolutePath(), 0);
-            if (packageArchiveInfo == null) {
-                return result.installError("getPackageArchiveInfo error.Please check whether APK is normal.");
-            }
-
-            
-            String packageName = packageArchiveInfo.packageName;
-            String hostPackageName = BlackBoxCore.getHostPkg();
-            if (packageName.equals(hostPackageName)) {
-                return result.installError("Cannot clone BlackBox app from within BlackBox. This would create infinite recursion and is not allowed for security reasons.");
-            }
-            
-            
-            if (packageName.contains("blackbox") || packageName.contains("niunaijun") || 
-                packageName.contains("vspace") || packageName.contains("virtual")) {
-                
-                Slog.w(TAG, "Installing potentially BlackBox-related app: " + packageName + ". Proceed with caution.");
-            }
-
-            boolean support = AbiUtils.isSupport(apkFile);
-            if (!support) {
-                String msg = packageArchiveInfo.applicationInfo.loadLabel(BlackBoxCore.getPackageManager()) + "[" + packageArchiveInfo.packageName + "]";
-                return result.installError(packageArchiveInfo.packageName,
-                        msg + "\n" + (BlackBoxCore.is64Bit() ? "The box does not support 32-bit Application" : "The box does not support 64-bit Application"));
-            }
-            PackageParser.Package aPackage = parserApk(apkFile.getAbsolutePath());
-            if (aPackage == null) {
-                return result.installError("parser apk error.");
-            }
-            result.packageName = aPackage.packageName;
-
-            if (option.isFlag(InstallOption.FLAG_SYSTEM)) {
-                aPackage.applicationInfo = BlackBoxCore.getPackageManager().getPackageInfo(aPackage.packageName, 0).applicationInfo;
-            }
-            BPackageSettings bPackageSettings = mSettings.getPackageLPw(aPackage.packageName, aPackage, option);
-
-            
-            BProcessManagerService.get().killPackageAsUser(aPackage.packageName, userId);
-
-            int i = BPackageInstallerService.get().installPackageAsUser(bPackageSettings, userId);
-            if (i < 0) {
-                return result.installError("install apk error.");
-            }
-            synchronized (mPackages) {
-                bPackageSettings.setInstalled(true, userId);
-                bPackageSettings.save();
-            }
-            mComponentResolver.removeAllComponents(bPackageSettings.pkg);
-            mComponentResolver.addAllComponents(bPackageSettings.pkg);
-            mSettings.scanPackage(aPackage.packageName);
-            onPackageInstalled(bPackageSettings.pkg.packageName, userId);
-            return result;
-        } catch (Throwable t) {
-            t.printStackTrace();
-        } finally {
-            if (apkFile != null && option.isFlag(InstallOption.FLAG_URI_FILE)) {
-                FileUtils.deleteDir(apkFile);
-            }
-            Slog.d(TAG, "install finish: " + (System.currentTimeMillis() - l) + "ms");
+    private InstallResult installPreparedPackageLocked(PackageParser.Package aPackage,
+                                                       InstallOption option, int userId,
+                                                       InstallResult result) {
+        BPackageSettings packageSettings =
+                mSettings.getPackageLPw(aPackage.packageName, aPackage, option);
+        if (packageSettings == null) {
+            return result.installError("Could not create package settings.");
         }
+
+        BProcessManagerService.get().killPackageAsUser(aPackage.packageName, userId);
+        int installStatus =
+                BPackageInstallerService.get().installPackageAsUser(packageSettings, userId);
+        if (installStatus < 0) {
+            return result.installError("APK install executor failed: " + installStatus);
+        }
+
+        synchronized (mPackages) {
+            boolean previouslyInstalled = packageSettings.getInstalled(userId);
+            packageSettings.setInstalled(true, userId);
+            if (!packageSettings.save()) {
+                // Do not report success when the package-user state could not
+                // be durably committed.
+                packageSettings.setInstalled(previouslyInstalled, userId);
+                return result.installError("Could not persist installed package state.");
+            }
+        }
+        mComponentResolver.removeAllComponents(packageSettings.pkg);
+        mComponentResolver.addAllComponents(packageSettings.pkg);
+        mSettings.scanPackage(aPackage.packageName);
+        onPackageInstalled(packageSettings.pkg.packageName, userId);
         return result;
     }
 

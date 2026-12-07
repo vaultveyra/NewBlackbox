@@ -173,28 +173,6 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         boolean apply(BUserAccounts accounts);
     }
 
-    static boolean invalidatePersistentAuthTokens(BUserAccounts bucket,
-                                                   String accountType,
-                                                   String authToken,
-                                                   List<Account> matchedAccounts) {
-        if (bucket == null || accountType == null || authToken == null) {
-            return false;
-        }
-        boolean removed = false;
-        synchronized (bucket.lock) {
-            for (BAccount entry : bucket.accounts) {
-                if (entry != null && entry.account != null
-                        && accountType.equals(entry.account.type)) {
-                    if (matchedAccounts != null) {
-                        matchedAccounts.add(entry.account);
-                    }
-                    removed |= entry.authTokens.values().remove(authToken);
-                }
-            }
-        }
-        return removed;
-    }
-
     /**
      * Mutate one authenticated composite bucket and persist before success.
      * Failed AtomicFile writes restore the same live bucket object from a deep
@@ -509,7 +487,7 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         }
         ArrayList<Account> scopedAccounts = new ArrayList<>();
         commitScopeMutation(scope, accounts, bucket ->
-                invalidatePersistentAuthTokens(
+                AccountTokenOperations.invalidatePersistentAuthTokens(
                         bucket, accountType, authToken, scopedAccounts));
         // Invalidate custom-token cache entries even where only the transient
         // cache (rather than the persisted authTokens map) contains this token.
@@ -520,10 +498,10 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
                 boolean matches = false;
                 if (cached != null) {
                     for (Account scopedAccount : scopedAccounts) {
-                        if (cached.matchesTokenInvalidationScope(
-                                scope.key.virtualPackageName,
-                                scope.key.virtualUserId,
-                                scopedAccount, accountType, authToken)) {
+                        if (AccountTokenOperations.matchesCacheInvalidation(
+                                cached, scope.key.virtualPackageName,
+                                scope.key.virtualUserId, scopedAccount,
+                                accountType, authToken)) {
                             matches = true;
                             break;
                         }
@@ -939,26 +917,37 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
                 || tokenType == null || token == null) {
             throw new IllegalArgumentException("Invalid composite custom-token cache entry");
         }
-        if (!AccountScopeResolver.isCurrent(scope)
-                || accounts.userId != scope.key.virtualUserId) {
-            throw new SecurityException("Stale AccountScope cannot populate TokenCache");
-        }
-        TokenCache cache = new TokenCache(
-                scope.key.virtualUserId, account, scope.key.virtualPackageName,
-                tokenType, token, expiryMillis);
-        synchronized (mTokenCaches) {
-            // Replace only the exact (package,user,account,type) cache slot.
-            Iterator<TokenCache> iterator = mTokenCaches.iterator();
-            while (iterator.hasNext()) {
-                TokenCache previous = iterator.next();
-                if (previous.userId == cache.userId
-                        && previous.packageName.equals(cache.packageName)
-                        && previous.account.equals(cache.account)
-                        && previous.authTokenType.equals(cache.authTokenType)) {
-                    iterator.remove();
+        try {
+            BUserManagerService.get().withActiveUser(scope.key.virtualUserId, () -> {
+                if (!AccountScopeResolver.isCurrent(scope)
+                        || accounts.userId != scope.key.virtualUserId) {
+                    throw new SecurityException(
+                            "Stale AccountScope cannot populate TokenCache");
                 }
-            }
-            mTokenCaches.add(cache);
+                TokenCache cache = new TokenCache(
+                        scope.key.virtualUserId, account, scope.key.virtualPackageName,
+                        tokenType, token, expiryMillis);
+                synchronized (mTokenCaches) {
+                    // Replace only the exact (package,user,account,type) cache slot.
+                    Iterator<TokenCache> iterator = mTokenCaches.iterator();
+                    while (iterator.hasNext()) {
+                        TokenCache previous = iterator.next();
+                        if (previous.userId == cache.userId
+                                && previous.packageName.equals(cache.packageName)
+                                && previous.account.equals(cache.account)
+                                && previous.authTokenType.equals(cache.authTokenType)) {
+                            iterator.remove();
+                        }
+                    }
+                    mTokenCaches.add(cache);
+                }
+                return null;
+            });
+        } catch (RuntimeException failure) {
+            throw failure;
+        } catch (Exception failure) {
+            throw new IllegalStateException(
+                    "Could not admit composite custom-token cache write", failure);
         }
     }
 

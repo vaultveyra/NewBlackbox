@@ -16,6 +16,11 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.zip.CRC32;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.*;
 
@@ -311,6 +316,78 @@ public class JobOwnerStoreTest {
         } catch (IOException expected) {
             // Expected.
         }
+    }
+
+    @Test
+    public void concurrentStoreInstancesAllocateUniqueHostIdsAndOneProcessLease()
+            throws Exception {
+        final MemoryStorage storage = new MemoryStorage();
+        final int workerCount = 20;
+        final CountDownLatch ready = new CountDownLatch(workerCount);
+        final CountDownLatch start = new CountDownLatch(1);
+        ExecutorService executor = Executors.newFixedThreadPool(workerCount);
+        try {
+            List<Future<JobOwnerStore.JobEntry>> futures =
+                    new java.util.ArrayList<>();
+            for (int i = 0; i < workerCount; i++) {
+                final int originalJobId = 100 + i;
+                futures.add(executor.submit(() -> {
+                    JobOwnerStore independentInstance = store(storage);
+                    ready.countDown();
+                    if (!start.await(2, TimeUnit.SECONDS)) {
+                        throw new IOException("concurrency barrier timed out");
+                    }
+                    return independentInstance.reserveJob(
+                            owner(12, "com.example.concurrent",
+                                    "com.example.concurrent", originalJobId),
+                            21, Collections.<Integer>emptySet());
+                }));
+            }
+
+            assertTrue("all writer threads must reach the start barrier",
+                    ready.await(2, TimeUnit.SECONDS));
+            start.countDown();
+
+            Set<Integer> hostIds = new HashSet<>();
+            Set<Long> generations = new HashSet<>();
+            for (Future<JobOwnerStore.JobEntry> future : futures) {
+                JobOwnerStore.JobEntry entry = future.get(5, TimeUnit.SECONDS);
+                assertTrue("host Job IDs must be unique",
+                        hostIds.add(entry.hostJobId));
+                generations.add(entry.slotLeaseGeneration);
+            }
+
+            assertEquals(workerCount, hostIds.size());
+            assertEquals("one virtual process must keep one slot generation",
+                    1, generations.size());
+            assertEquals(workerCount, store(storage).loadAll().size());
+            assertTrue(store(storage).isBpidReserved(21));
+        } finally {
+            start.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    public void oneVirtualProcessCannotAcquireSecondProxySlot()
+            throws Exception {
+        JobOwnerStore store = store(new MemoryStorage());
+        store.reserveJob(owner(14, "com.example.fourteen",
+                        "com.example.fourteen", 1),
+                14, Collections.<Integer>emptySet());
+
+        try {
+            store.reserveJob(owner(14, "com.example.fourteen",
+                            "com.example.fourteen", 2),
+                    15, Collections.<Integer>emptySet());
+            fail("one exact virtual process cannot hold two proxy slots");
+        } catch (IOException expected) {
+            // Expected: process owner already has bpid 14 leased.
+        }
+
+        assertEquals(1, store.loadAll().size());
+        assertTrue(store.isBpidReserved(14));
+        assertFalse(store.isBpidReserved(15));
     }
 
     @Test

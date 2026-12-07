@@ -8,6 +8,8 @@ on:
       - ".github/workflows/veyra-stage-9-isolated-ci.yml"
       - "Bcore/**"
       - "Bcore/src/test/**"
+      - "Bcore/src/main/java/top/niunaijun/blackbox/core/system/am/JobOwnerStore.java"
+      - "Bcore/src/test/java/top/niunaijun/blackbox/core/system/am/JobOwnerStoreTest.java"
       - "app/src/**"
       - "black-reflection/**"
       - "compiler/**"

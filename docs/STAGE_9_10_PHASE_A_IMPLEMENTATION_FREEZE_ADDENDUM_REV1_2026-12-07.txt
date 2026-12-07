@@ -1,0 +1,307 @@
+VEYRA VAULT — STAGE 9.10
+PHASE A IMPLEMENTATION FREEZE ADDENDUM
+Revision: 1
+Date: 2026-12-07
+Governing specification: STAGE_9_10_ACCOUNTMANAGER_COMPOSITE_SCOPE_IMPLEMENTATION_SPEC_REV6_2026-12-07.txt
+Status: APPROVED SCOPE / PHASE A CONTRACT FREEZE — SOURCE CHANGES NOT YET MADE
+Repository: vaultveyra/NewBlackbox
+Implementation branch: veyra/stage-9-10-9-44-implementation
+Approved base: main@89b59836c66f173756a4ae258cf379a957649820
+
+1. GOVERNANCE AND HARD DATA BOUNDARIES
+The user has explicitly approved Stage 9.10 REV6 together with Stage 9.44
+and Stage 9.45 C0 REV68 including Addendum 49. This addendum freezes the
+implementation boundary for Stage 9.10; it is not an approval to access or
+modify any real account or credential.
+
+Non-negotiable:
+- Durable key is exactly (virtualPackageName, virtualUserId).
+- Process-incarnation token is in-memory callback authorization only and is
+  not part of the durable account key.
+- Existing numeric-only accounts.conf must remain byte-for-byte unchanged.
+- Do not load legacy rows into the new composite map; do not copy, split,
+  re-key, owner-infer, fallback, dual-write, rename or delete legacy records.
+- Never inspect real account, password, userData, visibility, authToken,
+  TokenCache, Session or Clone records. All tests use fake accounts, fake
+  Binder identities and temporary files.
+- No real authenticator is bound during tests.
+- No package/device/SIM spoofing or security-feature bypass.
+- No source change to upstream, Fork main, VeyraVault main or PR #4.
+- PR #4 stays OPEN / DRAFT / UNMERGED.
+- No signing, release, upload, deploy or Telegram workflow.
+
+2. BASELINE SOURCE IDENTITIES
+Reviewed at NewBlackbox main SHA 89b59836c66f173756a4ae258cf379a957649820:
+- IBAccountManagerService.aidl:
+  f2f577ac173965afb822cbe622d56606e13f4f5d
+- BAccountManagerService.java:
+  ed08606ac8405f2a4ae3f6c842c4fe17bf88bafb
+- BProcessManagerService.java:
+  b699bcbaf356b2ac45b4d4368a52e3cc2bb0b51c
+- ProcessRecord.java:
+  4b5bbd271a3977525ac89e894cf9201e3e095300
+- TokenCache.java:
+  5ff0792333c003113b8f6ca7f860c3df73a6c906
+- BUserAccounts.java:
+  b83288c7f8e67ec258b83710d82a905b8e4c6983
+
+AIDL parity is frozen:
+- 34 active method declarations;
+- 34 unique names;
+- 34 Java public implementations;
+- proposed policy classes: 27 VIRTUAL_CALLER_SCOPED,
+  1 EXPLICIT_CROSS_USER_INTERNAL (copyAccountToUser),
+  6 UNSUPPORTED_FAIL_CLOSED;
+- zero HOST_OR_SYSTEM_ONLY functional entrypoints are approved by this matrix.
+
+3. IMMUTABLE PROCESS-CALLER SNAPSHOT CONTRACT
+Add a final immutable ProcessCallerSnapshot value with:
+- captured PID;
+- captured Binder UID;
+- recorded host process UID;
+- packageName copied from the exact ProcessRecord;
+- processName copied from the exact ProcessRecord;
+- virtualUserId copied from the exact ProcessRecord;
+- virtual app ID (buid) copied from the exact ProcessRecord;
+- opaque process-incarnation token copied from the exact ProcessRecord.
+
+ProcessRecord:
+- receives an immutable, monotonically generated process-incarnation token at
+  construction;
+- the token is not reused when a PID is reused;
+- PID may be assigned after process initialization, but the PID assignment
+  and every read used for authorization must be synchronized by the one
+  approved PID-registry lock;
+- no other ProcessRecord field used in the snapshot may be mutated after it
+  is published to the live PID registry without taking that same lock.
+
+BProcessManagerService:
+- mPidsSelfLocked is the single PID-registry lock.
+- Every list add/remove/clear/rollback/death/kill/PID-assignment path must use
+  synchronized(mPidsSelfLocked).
+- A writer already holding mProcessLock may acquire mPidsSelfLocked, giving
+  the only allowed nested order:
+     mProcessLock -> mPidsSelfLocked
+- No code may acquire mProcessLock, mProcessMap, a package-manager lock, or
+  perform Binder/package-manager calls while holding mPidsSelfLocked.
+- Snapshot lookup acquires only mPidsSelfLocked, copies all fields, and
+  returns a new immutable snapshot; it never returns a mutable ProcessRecord
+  as authorization evidence.
+- Under that lock, require exactly one live record for captured PID. Require
+  record.pid == captured PID, record.uid == captured Binder UID, positive PID,
+  non-negative virtualUserId and app ID, non-empty package/process names and
+  nonzero process-incarnation token.
+- Missing, stale, duplicate, inconsistent PID or UID mismatch returns an
+  explicit fail-closed result. No userId=0 fallback.
+- isSnapshotCurrent(snapshot) checks exact PID + host UID + package + user +
+  app ID + process-incarnation token under the PID lock, then releases it.
+- Do not hold the PID lock while checking user lifecycle/package installation,
+  touching account stores, calling authenticators, waiting on Binder or
+  completing callbacks.
+
+The existing findProcessByPid() may remain for non-authorization compatibility
+only; Stage 9.10 must never use its mutable ProcessRecord return as caller
+identity. getUserIdByCallingPid() fallback-to-zero must not be used by this
+authorization path.
+
+4. ACCOUNT SCOPE AND AUTHORIZATION CONTRACT
+Add final immutable AccountScope containing:
+- virtualPackageName;
+- virtualUserId;
+- captured ProcessCallerSnapshot (or a narrowly scoped internal-caller
+  capability for the single internal copy operation);
+- monotonically generated operation/request ID.
+
+AccountScopeKey contains only:
+- virtualPackageName;
+- virtualUserId.
+
+The process token is deliberately not in AccountScopeKey. A new process for
+the same package and same virtual user may access that composite account state
+after authenticating a fresh snapshot; an old Session from the previous
+process generation may not persist results.
+
+Ordinary Binder entry sequence:
+1. Capture Binder.getCallingPid() and Binder.getCallingUid() exactly once.
+2. Resolve a ProcessCallerSnapshot under the PID-registry lock.
+3. Release PID lock.
+4. Require the explicit AIDL userId equals snapshot.virtualUserId.
+5. Require BUserManagerService.exists(userId) (ACTIVE state).
+6. Require the package is installed in that same user.
+7. Only then create/read a composite AccountScope bucket.
+8. No caller package is read from Bundle, Intent, AIDL packageName argument,
+   authenticator metadata or UI state.
+
+Target-package APIs:
+- packageName means target package, never caller identity.
+- Validate target package presence in the captured virtual user.
+- getAccountsForPackage additionally verifies the AIDL uid against trusted
+  virtual PackageManager appId mapping.
+- Visibility changes require exact owner scope and same-user target validity.
+- Only explicit same-user policy can grant visibility; default is no
+  cross-package sharing.
+
+copyAccountToUser:
+- remains the one EXPLICIT_CROSS_USER_INTERNAL method.
+- It must reject ordinary virtual-process callers.
+- Internal caller must be identified separately from guest ProcessRecord
+  callers and must not accept caller-selected package ownership.
+- Source owner package must be uniquely proven within the composite store;
+  if zero or multiple owners match the account, fail closed.
+- The only permitted relation is same package owner from userFrom to userTo,
+  both with valid lifecycle state. No legacy accounts.conf ownership inference.
+
+Unsupported fail-closed methods:
+- updateAppPermission;
+- addAccountAsUser;
+- confirmCredentialsAsUser;
+- getPackagesAndVisibilityForAccount;
+- registerAccountListener;
+- unregisterAccountListener.
+Each must fail explicitly before touching account map, composite store,
+TokenCache, Session or listener state. An empty-map success or void/no-op
+claim is not supported functionality.
+
+5. COMPOSITE STORAGE FORMAT FREEZE
+New independent file: account-scopes.bin.
+Path accessor will be added to BEnvironment. It is separate from
+accounts.conf and all legacy numeric-only data.
+
+Format v1:
+- 4-byte magic: VVAS (0x56564153);
+- 4-byte schema version: 1;
+- 4-byte payload length;
+- 8-byte CRC32 value over payload;
+- payload: deterministic record count, followed by records sorted by
+  (packageName, virtualUserId);
+- each record: bounded UTF-8 packageName, non-negative virtualUserId, and
+  existing BUserAccounts Parcelable payload written unchanged;
+- maximum file size 32 MiB;
+- maximum records 10,000;
+- packageName maximum 255 UTF-8 bytes;
+- no null/empty package name, no negative userId, no duplicate composite key;
+- BUserAccounts.userId must equal outer virtualUserId;
+- AtomicFile commit required; failure returns false/IOException and leaves
+  the prior committed file intact;
+- bad magic/version/length/CRC/truncation/duplicate key/out-of-bounds record
+  fails closed;
+- never read accounts.conf as a recovery or fallback source.
+
+BUserAccounts and BAccount Parcelable field order is unchanged. The composite
+key is stored outside those parcelable values, so the legacy formats do not
+change. The old accounts.conf file is not opened for writing and its bytes are
+not migrated.
+
+6. TOKEN CACHE AND PERSISTENCE RULES
+- TokenCache entries use trusted AccountScope packageName and virtualUserId;
+  caller-supplied Bundle strings never choose the cache namespace.
+- lookup, insert, expiry, invalidateAuthToken, password eviction,
+  removeAccount and exact cleanup use symmetric package/user/account/token
+  predicates.
+- invalidateAuthToken removes matching values from BAccount.authTokens,
+  never accountUserData. Because the AIDL call has no tokenType argument,
+  persistent matching token types are discovered from the exact account scope
+  and the same exact token/account/scope tuples are used for cache eviction.
+- setPassword/clearPassword eviction removes only exact composite-scope cache
+  entries for that account.
+- If the composite AtomicFile commit fails, restore in-memory state or do not
+  publish the mutation; throw/return an explicit failure appropriate to the
+  AIDL method. Never return success for failed persistence.
+
+7. SESSION / CALLBACK RULES
+Every new asynchronous Session stores:
+- exact immutable AccountScope captured at Binder entry;
+- operation/request ID;
+- process-incarnation token;
+- terminal/one-completion state.
+
+The same scope is passed through authenticator bind/result/error/cancel,
+account existence checks, userData/token writes, TokenCache updates and final
+response. Never recapture Binder PID/UID in an authenticator callback.
+
+Before a callback persists any result:
+- require Session is not already terminal;
+- require its captured scope still names the same exact package/user;
+- require ProcessCallerSnapshot is still current;
+- require virtual user remains ACTIVE;
+- require operation has not been invalidated by exact-scope cleanup.
+If stale/terminal, reject and close without writing or widening to another
+scope. Duplicate/out-of-order callbacks cannot commit twice.
+
+updateCredentials():
+- capture AccountScope before clearCallingIdentity();
+- clear identity only for the existing internal authenticator-bind setup;
+- restore calling identity in a finally block;
+- preserve the original AccountScope through Session/callbacks.
+
+Session callbacks must use the exact BUserAccounts object and immutable scope
+they captured. They must not call getUserAccounts(userId) to recapture Binder
+identity from the authenticator callback thread.
+
+8. LOCK ORDER AND I/O DISCIPLINE
+- PID snapshot: mPidsSelfLocked only; no other lock or I/O while held.
+- Process lifecycle writers: mProcessLock -> mPidsSelfLocked only.
+- Composite account map lock protects only the in-memory composite map and
+  snapshot copy; do not hold it across AtomicFile, Binder, authenticator,
+  PM or package operations.
+- Per-BUserAccounts.lock protects account object mutation only.
+- Copy composite map snapshot under its map lock; release; perform AtomicFile
+  write; publish committed in-memory state only after write success or use a
+  rollback snapshot. Never acquire PID lock, mProcessLock, mProcessMap or
+  package-manager locks from an account data lock.
+- Any additional nested lock must be listed and proven not to invert these
+  orderings before source changes.
+
+9. TEST IMPLEMENTATION PLAN — 37 EXISTING REQUIRED CASES
+Use only fake Binder identities, fake ProcessRecords, fake accounts and
+temporary/in-memory stores. No production account or authenticator.
+All 37 tests in the REV6 matrix remain required:
+- identity / caller / process tests 1-10;
+- AIDL method-policy coverage 11-12;
+- persistence / token / legacy-preservation tests 13-20;
+- asynchronous Session / callback tests 21-25;
+- exact Clone removal / API compatibility tests 26-32;
+- AM-01..AM-04 regressions 33-36;
+- deterministic PID lock / snapshot / process-generation race test 37.
+No test may read or mutate the actual accounts.conf or any user account.
+
+10. IMPLEMENTATION ORDER
+A. Add ProcessRecord process-incarnation token and immutable ProcessCallerSnapshot.
+B. Synchronize every PID-registry mutation under mPidsSelfLocked, capture and
+   revalidate snapshots without acquiring other locks.
+C. Add AccountScope / AccountScopeKey and lifecycle validation.
+D. Add account-scopes.bin CompositeAccountStore v1 and round-trip/corruption/
+   atomic-failure tests. Preserve accounts.conf untouched.
+E. Replace numeric-only new-account map with composite-key map; keep legacy
+   rows unscoped and not exposed.
+F. Route all 27 virtual-caller methods through one capture/authorization helper;
+   implement internal copyAccountToUser separately; make six stubs fail closed.
+G. Fix AM-01/AM-02 and symmetric TokenCache operations.
+H. Carry captured scope and one-completion terminal state through every
+   asynchronous Session and callback; fix updateCredentials identity lifetime.
+I. Add and run all 37 synthetic tests. Mark only evidence-backed states.
+J. Stage 9.44 coordinator integration of exact composite-scope cleanup is
+   separate and remains blocked until its own Stage 9.44 C2 implementation.
+
+11. NON-ACTIONS / RELEASE GATES
+- No legacy account migration.
+- No real account, password, userData, visibility, token, cache or Session access.
+- No actual Clone cleanup until the Stage 9.44 coordinator is implemented.
+- No VeyraVault dependency-pointer change until Engine code/tests pass and a
+  separate reviewed integration commit is authorized.
+- Stage 9.14 provenance/license/NOTICE remains a commercial release blocker.
+- PR #4 remains OPEN / DRAFT / UNMERGED.
+- No main/upstream/Telegram/signing/release/deployment action.
+
+12. PHASE A STATUS
+- AIDL 34-method inventory: VERIFIED.
+- Method-policy counts 27 / 1 / 6: VERIFIED against REV6 matrix.
+- ProcessManager PID-list add/remove/read callsites: enumerated.
+- AccountManager getUserAccounts/Session/save/cache callsites: enumerated.
+- Durable key, store v1 format, Session scope, failure/legacy rules: FROZEN.
+- PID lock contract: FROZEN as mPidsSelfLocked sole snapshot lock, with
+  writer order mProcessLock -> mPidsSelfLocked and no reverse acquisition.
+- Phase A: FROZEN for implementation under this addendum.
+- Phase B source implementation: NOT STARTED at this addendum commit.
+- Stage 9.10 tests: 0 / 37 executed.
+- Stage 9.44 coordinator and T1-T100: NOT STARTED / 0 executed.

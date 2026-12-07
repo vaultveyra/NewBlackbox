@@ -1132,3 +1132,130 @@ Disposition:
   this synthetic audit.
 
 END ACTIVITY / USERSPACE / PENDINGINTENT TEARDOWN BARRIER
+
+
+----------------------------------------------------------------------
+9.Q JOB PROXY PROCESS-SLOT PINNING / CALLBACK BOOTSTRAP / FAIL-CLOSED
+----------------------------------------------------------------------
+
+Additional exact-source findings:
+- AndroidManifest declares ProxyJobService$P0..P49 in dedicated host processes
+  :p0..:p49. BJobManagerService.scheduleJob chooses the component by
+  ProcessRecord.bpid. The JobScheduler therefore pins the scheduled host
+  component to a numbered process slot, not just to a virtual package name.
+- BProcessManagerService.getUsingBPidL currently treats a slot as occupied
+  only while a matching host process is running. It does not consult pending
+  JobScheduler ownership. A process may die while its host Job remains
+  pending, after which the same :pN slot can be allocated to a different
+  virtual user/process. The old Job can later start the same ProxyJobService
+  component inside a slot now associated with another owner.
+- AppJobServiceDispatcher looks up a callback through
+  BlackBoxCore.getAppProcessName() + params.getJobId(); BJobManager then adds
+  BActivityThread.getUserId(). BActivityThread.getUserId() currently defaults
+  to 0 if AppConfig is absent, and getAppProcessName() can be null before
+  process bootstrap. A cold JobService process therefore has no trusted
+  virtual owner for callback lookup; it must not guess user 0 or use a
+  name-only fallback.
+- BActivityThread.createJobService() can bind the virtual application only
+  after an exact serviceInfo is obtained. The callback path currently cannot
+  safely obtain that serviceInfo from a cold process without a reverse
+  hostJobId -> owner mapping in the system service.
+- IJobServiceProxy.Schedule and Enqueue fall back to invoking the original
+  host IJobScheduler method when virtual translation fails or throws. This
+  forwards unmodified JobInfo under the host UID and bypasses the intended
+  virtual owner mapping.
+- IJobServiceProxy.Cancel falls back to invoking the host cancel with the
+  original caller-provided integer if manager translation fails.
+- IJobServiceProxy.CancelAll invokes the host IJobScheduler.cancelAll() after
+  calling a BJobManager cancelAll implementation that currently does not
+  cancel any host jobs. Since the host UID is shared, that call can cancel
+  unrelated virtual users' jobs and native host jobs. It is prohibited.
+
+Normative additions before Job source implementation:
+1. Persisted Job owner records pin the proxy process slot bpid for as long as
+   any host Job maps to that slot. BProcessManagerService allocation must skip
+   all durably reserved slots, even when :pN is not currently running.
+2. A slot reservation is owned by a stable tuple
+   (virtualUserId, virtualPackageName, processName, bpid, slotLeaseGeneration).
+   ProcessRecord.processIncarnationId is an ephemeral runtime incarnation;
+   after a process restart, a new ProcessRecord may be attached to the same
+   pinned slot only after exact persisted owner validation. It must not be
+   mistaken for the prior ProcessRecord.
+3. Callback entry begins with hostJobId only. The system service must reverse
+   resolve that ID to an exact persisted Job owner and pinned bpid before
+   trusting any BActivityThread values. It must validate that the calling
+   Binder PID is the expected :pN process, or explicitly initialize that
+   numbered process with the persisted exact package/process/user owner before
+   returning ServiceInfo. An absent, conflicting or unknown process context
+   fails closed; userId 0 is never a fallback.
+4. If the numbered :pN process is already initialized for another owner,
+   do not overwrite its AppConfig. Reject/return the stale Job and preserve the
+   current owner. The scheduler must not dispatch an old owner into a sibling
+   runtime.
+5. On normal process death, persistently reserved slots remain pinned while
+   their Jobs remain pending and can be reinitialized through the reverse
+   owner mapping. On virtual-user deletion, close admission, cancel exact host
+   jobs, verify host pending-job absence, remove exact mappings, then release
+   only the target owner's slot reservations.
+6. Scheduling is a two-phase operation:
+   - reserve a globally unique hostJobId and durable owner+slot mapping;
+   - submit the translated JobInfo to the host JobScheduler;
+   - independently read back the scheduled host Job and exact service/ID;
+   - mark the mapping active only after successful result + readback;
+   - on failed schedule/readback, cancel only the allocated host ID, verify
+     absence, and rollback the exact pending reservation. Uncertain rollback
+     remains retryable and keeps the slot reserved.
+7. Cancellation is a two-phase operation:
+   - prepare an exact mapping by virtual user/package/process/originalJobId;
+   - cancel only its hostJobId;
+   - read back host pending Jobs and confirm absence;
+   - then remove exact mapping and release slot only when no remaining Job
+     references it. A failure keeps the record and reservation for retry.
+8. cancelAll must enumerate exact hostJobIds from the persisted owner index and
+   cancel them individually. Never call host IJobScheduler.cancelAll() from
+   a virtual process. The raw original ID must never reach host cancel().
+9. Remove every fallback that submits untranslated virtual JobInfo or calls
+   host cancel/cancelAll when owner mapping fails. For virtual callers, an
+   unresolved or unsupported Job operation returns a failure/no-op signal and
+   emits a diagnostic; it must never fall through into the host UID namespace.
+10. Callback parameters must be translated back from hostJobId to the
+    original virtual jobId before invoking the virtual JobService. Dispatcher
+    in-memory indexes must include the host ID and exact owner and must not
+    shadow another user/process.
+11. Job scheduling, enqueue, cancellation, callback admission and reservation
+    release must participate in the target user's lifecycle gate. A closed
+    target gate rejects fresh operations and callbacks; sibling owners continue.
+12. The system JobScheduler namespace must be read back through the host
+    JobScheduler's own pending-job list. Do not equate an empty internal map to
+    host-side absence. If the platform/API cannot provide a reliable readback,
+    keep the hook PARTIAL_RETRYABLE.
+
+Required additional synthetic acceptance:
+- JOB-SLOT-01: every pending job pins its exact bpid slot; allocator skips it
+  after process death.
+- JOB-SLOT-02: duplicate package/process/original IDs across users cannot
+  overwrite or dispatch to each other.
+- JOB-SLOT-03: cold :pN callback resolves through host ID and initializes only
+  its exact owner.
+- JOB-SLOT-04: existing :pN AppConfig for a different owner is never replaced.
+- JOB-SLOT-05: stale callback after slot reuse / generation mismatch fails
+  closed and does not invoke a virtual JobService.
+- JOB-SLOT-06: process restart preserves job mapping and slot reservation;
+  deletion cancels jobs before releasing the slot.
+- JOB-SLOT-07: schedule failure, host readback failure and rollback failure
+  preserve retryable mapping/reservation with no false success.
+- JOB-SLOT-08: cancel/cancelAll never forwards original IDs or global cancelAll
+  to the host scheduler.
+- JOB-SLOT-09: exact target cancel is read back absent; sibling/host jobs stay.
+- JOB-SLOT-10: target gate drains admitted schedule/callback operations; new
+  callbacks fail closed after closure.
+
+Disposition:
+- No Job source integration is permitted to be called complete based solely
+  on a composite map key.
+- Existing fallback paths are source-confirmed hazards and must be removed or
+  guarded before any complete Job hook is considered.
+- Job C2.3 hook remains NOT IMPLEMENTED / NOT VERIFIED until JOB-OWNER-01..12,
+  JOB-SLOT-01..10, exact-head CI and independent host JobScheduler readback pass.
+
+END JOB PROXY SLOT / CALLBACK BOOTSTRAP / FAIL-CLOSED CONTRACT

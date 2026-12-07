@@ -160,6 +160,75 @@ public class FileUtils {
         return swapStream.toByteArray();
     }
 
+    /**
+     * Deletes a target tree only when it is a strict descendant of the
+     * caller-provided root. The method rejects canonical-path changes
+     * (including symlinks and traversal), unreadable directory listings and
+     * failed deletes. An already-absent target is an idempotent success.
+     */
+    public static boolean deleteDirVerifiedUnderRoot(File target, File allowedRoot) {
+        if (target == null || allowedRoot == null) {
+            return false;
+        }
+        try {
+            File absoluteRoot = allowedRoot.getAbsoluteFile();
+            File absoluteTarget = target.getAbsoluteFile();
+            String rootPath = absoluteRoot.getPath();
+            String targetPath = absoluteTarget.getPath();
+            String childPrefix = rootPath.endsWith(File.separator)
+                    ? rootPath : rootPath + File.separator;
+            if (!targetPath.startsWith(childPrefix)) {
+                return false;
+            }
+
+            // Canonical equality rejects symlinks in the root, target or any
+            // existing ancestor, as well as non-canonical traversal segments.
+            File canonicalRoot = absoluteRoot.getCanonicalFile();
+            File canonicalTarget = absoluteTarget.getCanonicalFile();
+            if (!canonicalRoot.equals(absoluteRoot)
+                    || !canonicalTarget.equals(absoluteTarget)
+                    || !canonicalTarget.getPath().startsWith(
+                            canonicalRoot.getPath() + File.separator)) {
+                return false;
+            }
+
+            if (!absoluteRoot.exists()) {
+                return !absoluteTarget.exists();
+            }
+            if (!absoluteRoot.isDirectory()) {
+                return false;
+            }
+            return deleteVerifiedNode(absoluteTarget);
+        } catch (IOException | SecurityException e) {
+            return false;
+        }
+    }
+
+    private static boolean deleteVerifiedNode(File node) throws IOException {
+        File absolute = node.getAbsoluteFile();
+        if (!node.getCanonicalFile().equals(absolute)) {
+            return false;
+        }
+        if (!node.exists()) {
+            return true;
+        }
+        if (node.isDirectory()) {
+            String[] children = node.list();
+            if (children == null) {
+                return false;
+            }
+            for (String child : children) {
+                if (!deleteVerifiedNode(new File(node, child))) {
+                    return false;
+                }
+            }
+        }
+        if (node.exists() && !node.delete()) {
+            return false;
+        }
+        return !node.exists();
+    }
+
     public static int deleteDir(File dir) {
         int count = 0;
         if (dir.isDirectory()) {

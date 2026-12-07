@@ -629,30 +629,72 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
     @Override
     public void uninstallPackageAsUser(String packageName, int userId) throws RemoteException {
         synchronized (mInstallLock) {
+            final BPackageSettings packageSettings;
+            final boolean removeApp;
             synchronized (mPackages) {
-                BPackageSettings ps = mPackages.get(packageName);
-                if (ps == null)
-                    return;
-
-                if (!isInstalled(packageName, userId)) {
+                packageSettings = mPackages.get(packageName);
+                if (packageSettings == null || packageSettings.pkg == null) {
                     return;
                 }
-                boolean removeApp = ps.getUserState().size() <= 1;
-                BProcessManagerService.get().killPackageAsUser(packageName, userId);
-                int i = BPackageInstallerService.get().uninstallPackageAsUser(ps, removeApp, userId);
-                if (i < 0) {
-                    
+                List<Integer> userIds = packageSettings.getUserIds();
+                if (!userIds.contains(userId)) {
+                    return;
                 }
-
-                if (removeApp) {
-                    mSettings.removePackage(packageName);
-                    mComponentResolver.removeAllComponents(ps.pkg);
-                } else {
-                    ps.removeUser(userId);
-                    ps.save();
+                boolean installedForTarget = packageSettings.getInstalled(userId);
+                boolean installedForAnotherUser = false;
+                for (Integer otherUserId : userIds) {
+                    if (otherUserId != null && otherUserId != userId
+                            && packageSettings.getInstalled(otherUserId)) {
+                        installedForAnotherUser = true;
+                        break;
+                    }
                 }
-                onPackageUninstalled(packageName, removeApp, userId);
+                removeApp = installedForTarget && !installedForAnotherUser;
             }
+
+            // Do not hold mPackages while killing a process or deleting data.
+            BProcessManagerService.get().killPackageAsUser(packageName, userId);
+            int result = BPackageInstallerService.get().uninstallPackageAsUser(
+                    packageSettings, removeApp, userId);
+            if (result != 0) {
+                throw new RemoteException("Per-user package cleanup failed for "
+                        + packageName + " (user " + userId + ", executor result "
+                        + result + ")");
+            }
+
+            if (removeApp) {
+                synchronized (mPackages) {
+                    if (mPackages.get(packageName) != packageSettings) {
+                        throw new RemoteException(
+                                "Package settings changed during serialized uninstall: "
+                                        + packageName);
+                    }
+                    mSettings.removePackage(packageName);
+                    mComponentResolver.removeAllComponents(packageSettings.pkg);
+                }
+            } else {
+                final Map<Integer, BPackageUserState> priorUserState;
+                synchronized (mPackages) {
+                    if (mPackages.get(packageName) != packageSettings) {
+                        throw new RemoteException(
+                                "Package settings changed during serialized uninstall: "
+                                        + packageName);
+                    }
+                    priorUserState = new java.util.HashMap<>(packageSettings.userState);
+                    packageSettings.removeUser(userId);
+                }
+                if (!packageSettings.save()) {
+                    synchronized (mPackages) {
+                        if (mPackages.get(packageName) == packageSettings) {
+                            packageSettings.userState.clear();
+                            packageSettings.userState.putAll(priorUserState);
+                        }
+                    }
+                    throw new RemoteException("Could not persist package user-state removal for "
+                            + packageName + " (user " + userId + ")");
+                }
+            }
+            onPackageUninstalled(packageName, removeApp, userId);
         }
     }
 
@@ -694,12 +736,47 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
         BProcessManagerService.get().killPackageAsUser(packageName, userId);
     }
 
+    /**
+     * Removes only package state owned by the requested virtual user. The
+     * package membership snapshot is taken under mPackages, then slow work is
+     * performed without that registry monitor while mInstallLock serializes
+     * install/uninstall transitions.
+     */
+    public boolean deleteUserForLifecycle(int userId) throws RemoteException {
+        if (userId < 0) {
+            throw new RemoteException("Invalid virtual user ID: " + userId);
+        }
+        synchronized (mInstallLock) {
+            List<String> packageNames = new ArrayList<>();
+            synchronized (mPackages) {
+                for (BPackageSettings settings : new ArrayList<>(mPackages.values())) {
+                    if (settings != null && settings.pkg != null
+                            && settings.getUserIds().contains(userId)) {
+                        packageNames.add(settings.pkg.packageName);
+                    }
+                }
+            }
+
+            for (String packageName : packageNames) {
+                uninstallPackageAsUser(packageName, userId);
+            }
+
+            synchronized (mPackages) {
+                for (BPackageSettings settings : mPackages.values()) {
+                    if (settings != null && settings.getUserIds().contains(userId)) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+    }
+
     @Override
     public void deleteUser(int userId) throws RemoteException {
-        synchronized (mPackages) {
-            for (BPackageSettings ps : mPackages.values()) {
-                uninstallPackageAsUser(ps.pkg.packageName, userId);
-            }
+        if (!deleteUserForLifecycle(userId)) {
+            throw new RemoteException(
+                    "Per-user package settings remain after deletion attempt for " + userId);
         }
     }
 

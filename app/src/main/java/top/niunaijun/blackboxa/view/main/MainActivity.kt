@@ -6,6 +6,7 @@ import android.net.Uri
 import android.net.VpnService
 import android.os.Bundle
 import android.util.Log
+import android.widget.Toast
 import android.view.Menu
 import android.view.MenuItem
 import androidx.activity.result.contract.ActivityResultContracts
@@ -34,7 +35,8 @@ class MainActivity : LoadingActivity() {
 
     private val fragmentList = mutableListOf<AppsFragment>()
 
-    private var currentUser = 0
+    private var currentUser = ProfilePageIdentity.CREATE_PROFILE_PAGE_ID
+    private var creatingProfile = false
 
     companion object {
         private const val TAG = "MainActivity"
@@ -248,15 +250,17 @@ class MainActivity : LoadingActivity() {
 
     private fun initToolbarSubTitle() {
         try {
-            updateUserRemark(0)
-            
+            updateCurrentPageSubtitle()
             viewBinding.toolbarLayout.toolbar.getChildAt(1)?.setOnClickListener {
+                if (!ProfilePageIdentity.isRealUserId(currentUser)) {
+                    return@setOnClickListener
+                }
                 try {
                     MaterialDialog(this).show {
                         title(res = R.string.userRemark)
                         input(
-                                hintRes = R.string.userRemark,
-                                prefill = viewBinding.toolbarLayout.toolbar.subtitle
+                            hintRes = R.string.userRemark,
+                            prefill = viewBinding.toolbarLayout.toolbar.subtitle
                         ) { _, input ->
                             try {
                                 AppManager.mRemarkSharedPreferences.edit {
@@ -281,30 +285,43 @@ class MainActivity : LoadingActivity() {
 
     private fun initViewPager() {
         try {
-            val userList = BlackBoxCore.get().users
-            userList.forEach { fragmentList.add(AppsFragment.newInstance(it.id)) }
-
-            currentUser = userList.firstOrNull()?.id ?: 0
-            fragmentList.add(AppsFragment.newInstance(userList.size))
+            val pageIds = ProfilePageIdentity.buildPageIds(
+                BlackBoxCore.get().users.map { it.id }
+            )
+            fragmentList.clear()
+            pageIds.forEach { userId ->
+                fragmentList.add(AppsFragment.newInstance(userId))
+            }
 
             mViewPagerAdapter = ViewPagerAdapter(this)
             mViewPagerAdapter.replaceData(fragmentList)
             viewBinding.viewPager.adapter = mViewPagerAdapter
             viewBinding.dotsIndicator.setViewPager2(viewBinding.viewPager)
             viewBinding.viewPager.registerOnPageChangeCallback(
-                    object : ViewPager2.OnPageChangeCallback() {
-                        override fun onPageSelected(position: Int) {
-                            try {
-                                super.onPageSelected(position)
-                                currentUser = fragmentList[position].userID
-                                updateUserRemark(currentUser)
-                                showFloatButton(true)
-                            } catch (e: Exception) {
-                                Log.e(TAG, "Error in onPageSelected: ${e.message}")
-                            }
+                object : ViewPager2.OnPageChangeCallback() {
+                    override fun onPageSelected(position: Int) {
+                        try {
+                            super.onPageSelected(position)
+                            currentUser = fragmentList.getOrNull(position)?.userID
+                                ?: ProfilePageIdentity.CREATE_PROFILE_PAGE_ID
+                            updateCurrentPageSubtitle()
+                            showFloatButton(true)
+                        } catch (e: Exception) {
+                            Log.e(TAG, "Error in onPageSelected: ${e.message}")
                         }
                     }
+                }
             )
+
+            val firstRealUser = pageIds.firstOrNull {
+                ProfilePageIdentity.isRealUserId(it)
+            }
+            currentUser = firstRealUser
+                ?: ProfilePageIdentity.CREATE_PROFILE_PAGE_ID
+            val initialPosition = ProfilePageIdentity.positionForUserId(pageIds, currentUser)
+                .coerceAtLeast(0)
+            viewBinding.viewPager.setCurrentItem(initialPosition, false)
+            updateCurrentPageSubtitle()
         } catch (e: Exception) {
             Log.e(TAG, "Error in initViewPager: ${e.message}")
         }
@@ -314,16 +331,61 @@ class MainActivity : LoadingActivity() {
         try {
             viewBinding.fab.setOnClickListener {
                 try {
-                    val userId = viewBinding.viewPager.currentItem
-                    val intent = Intent(this, ListActivity::class.java)
-                    intent.putExtra("userID", userId)
-                    apkPathResult.launch(intent)
+                    if (creatingProfile) return@setOnClickListener
+                    if (ProfilePageIdentity.isCreateProfilePage(currentUser)) {
+                        createProfileAndOpenPicker()
+                    } else if (ProfilePageIdentity.isRealUserId(currentUser)) {
+                        openAppPicker(currentUser)
+                    }
                 } catch (e: Exception) {
-                    Log.e(TAG, "Error launching ListActivity: ${e.message}")
+                    Log.e(TAG, "Error launching app picker: ${e.message}")
                 }
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error in initFab: ${e.message}")
+        }
+    }
+
+    private fun openAppPicker(userId: Int) {
+        if (!ProfilePageIdentity.isRealUserId(userId)) return
+        val intent = Intent(this, ListActivity::class.java)
+        intent.putExtra("userID", userId)
+        apkPathResult.launch(intent)
+    }
+
+    private fun createProfileAndOpenPicker() {
+        if (creatingProfile) return
+        creatingProfile = true
+        showFloatButton(false)
+        Thread({
+            val created = try {
+                BlackBoxCore.get().createUserWithNextId()
+            } catch (e: Exception) {
+                Log.e(TAG, "Allocator-backed profile creation failed: ${e.message}")
+                null
+            }
+            runOnUiThread {
+                creatingProfile = false
+                if (created == null) {
+                    Toast.makeText(
+                        this,
+                        "Could not create a new profile. No profile ID was reused.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    scanUser()
+                    return@runOnUiThread
+                }
+                scanUser(created.id)
+                openAppPicker(created.id)
+            }
+        }, "CreateVirtualProfile").start()
+    }
+
+    private fun updateCurrentPageSubtitle() {
+        if (ProfilePageIdentity.isRealUserId(currentUser)) {
+            updateUserRemark(currentUser)
+        } else {
+            viewBinding.toolbarLayout.toolbar.subtitle = "Add new profile"
         }
     }
 
@@ -341,17 +403,31 @@ class MainActivity : LoadingActivity() {
         }
     }
 
-    fun scanUser() {
+    fun scanUser(preferredUserId: Int? = null) {
         try {
-            val userList = BlackBoxCore.get().users
+            val pageIds = ProfilePageIdentity.buildPageIds(
+                BlackBoxCore.get().users.map { it.id }
+            )
+            val selectedUserId = preferredUserId ?: currentUser
 
-            if (fragmentList.size == userList.size) {
-                fragmentList.add(AppsFragment.newInstance(fragmentList.size))
-            } else if (fragmentList.size > userList.size + 1) {
-                fragmentList.removeLast()
+            fragmentList.clear()
+            pageIds.forEach { userId ->
+                fragmentList.add(AppsFragment.newInstance(userId))
             }
+            mViewPagerAdapter.replaceData(fragmentList)
 
-            mViewPagerAdapter.notifyDataSetChanged()
+            val selectedPosition = ProfilePageIdentity.positionForUserId(
+                pageIds, selectedUserId
+            )
+            val targetPosition = if (selectedPosition >= 0) {
+                selectedPosition
+            } else {
+                pageIds.lastIndex
+            }.coerceAtLeast(0)
+            viewBinding.viewPager.setCurrentItem(targetPosition, false)
+            currentUser = pageIds[targetPosition]
+            updateCurrentPageSubtitle()
+            showFloatButton(true)
         } catch (e: Exception) {
             Log.e(TAG, "Error in scanUser: ${e.message}")
         }
@@ -373,21 +449,34 @@ class MainActivity : LoadingActivity() {
     }
 
     private val apkPathResult =
-            registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-                try {
-                    if (it.resultCode == RESULT_OK) {
-                        it.data?.let { data ->
-                            val userId = data.getIntExtra("userID", 0)
-                            val source = data.getStringExtra("source")
-                            if (source != null) {
-                                fragmentList[userId].installApk(source)
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            try {
+                if (it.resultCode == RESULT_OK) {
+                    it.data?.let { data ->
+                        val userId = data.getIntExtra("userID", -1)
+                        val source = data.getStringExtra("source")
+                        if (!ProfilePageIdentity.isRealUserId(userId)) {
+                            Log.w(TAG, "Ignoring APK result without a canonical userId")
+                            return@let
+                        }
+                        if (source != null) {
+                            val targetFragment = fragmentList.firstOrNull {
+                                it.userID == userId
+                            }
+                            if (targetFragment != null) {
+                                targetFragment.installApk(source)
+                            } else {
+                                scanUser(userId)
+                                fragmentList.firstOrNull { it.userID == userId }
+                                    ?.installApk(source)
                             }
                         }
                     }
-                } catch (e: Exception) {
-                    Log.e(TAG, "Error handling APK path result: ${e.message}")
                 }
+            } catch (e: Exception) {
+                Log.e(TAG, "Error handling APK path result: ${e.message}")
             }
+        }
 
     override fun onCreateOptionsMenu(menu: Menu?): Boolean {
         try {
@@ -419,9 +508,13 @@ class MainActivity : LoadingActivity() {
                 }
                 R.id.fake_location -> {
                     
-                    val intent = Intent(this, FakeManagerActivity::class.java)
-                    intent.putExtra("userID", 0)
-                    startActivity(intent)
+                    if (ProfilePageIdentity.isRealUserId(currentUser)) {
+                        val intent = Intent(this, FakeManagerActivity::class.java)
+                        intent.putExtra("userID", currentUser)
+                        startActivity(intent)
+                    } else {
+                        Toast.makeText(this, "Create a profile first.", Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
 

@@ -306,3 +306,76 @@ Mandatory synthetic acceptance:
 - duplicate remove is idempotent.
 Until all tests and exact-head CI pass, Stage 4 returns a retryable failure.
 END LOCATION SLICE PLAN
+
+
+======================================================================
+9. LOCATION SLICE IMPLEMENTATION DETAILS — LOCK / PERSISTENCE FREEZE
+Date: 2026-12-07
+======================================================================
+The following implementation details are frozen before source edits:
+
+A. Lifecycle admission
+- Add an internal BUserManagerService.withActiveUser(userId, operation)
+  gate serialized by a dedicated lifecycle-admission monitor.
+- deleteUserWithResult holds the same monitor while it transitions the target
+  to DELETING and runs the coordinator. Ordinary location reads/writes and
+  listener registration execute only inside withActiveUser, so no operation
+  can pass an ACTIVE check and publish config/listener state after DELETING.
+- Listener workers must NOT acquire this lifecycle monitor. They use the
+  registry's read-only is-active check and must be cancellable before the
+  deletion hook waits for them. This avoids a worker-vs-deletion lock cycle.
+
+B. Location task ownership
+- LocationRecord owns its exact Binder, cancellation state, FutureTask and
+  finished latch. Its task is registered and removed only under the listener
+  lock. Binder death and removeUpdates remove/cancel the exact record.
+- FutureTask.run marks the task as started before invoking its work; if
+  cancellation occurs before execution, done releases the completion latch;
+  if execution has started, run releases the latch only after the worker exits.
+- removeUserForDeletion removes and cancels all records with the exact userId,
+  waits to a bounded timeout, and fails without purging persisted configuration
+  if any worker is still running.
+- A queued Handler callback revalidates the same record identity and ACTIVE
+  lifecycle immediately before delivery.
+
+C. Config mutation and persistence
+- One configuration lock protects mGlobalConfig and the SparseArray; one
+  write-serialization lock prevents stale snapshots from overtaking later
+  commits. No configuration lock is held during AtomicFile I/O.
+- Existing Parcel field order is retained: global BLocationConfig first,
+  followed by SparseArray count and (userId, package map) pairs.
+- Every config mutation returns/propagates save failure; failed mutation
+  restores its prior in-memory value.
+- Exact-user deletion snapshots only the target bucket, removes it, commits
+  the new byte snapshot, then independently reopens/parses fake-location.conf.
+  If the atomic write fails, restore the previous in-memory bucket. If
+  readback is unavailable/corrupt or still contains the user, return failure.
+- The global config and every other user bucket must be byte/field-equivalent
+  before and after the operation.
+- No account files, AccountManager state, host preferences or user data
+  directories are part of this location slice.
+
+D. Test seam / synthetic acceptance
+- Inject lifecycle admission, config persistence, callback posting and worker
+  executor into a package-private constructor. Production construction keeps
+  BUserManagerService, BEnvironment AtomicFile and the host Handler adapters.
+- Tests use Robolectric API 35, TemporaryFolder/in-memory stores and synthetic
+  Binder instances only. They must not instantiate the production file provider
+  or read an app-private fake-location.conf.
+- Required cases: null-location sleep/no hot loop; exact cancellation and
+  completion wait; Binder-death/remove idempotency; queued-callback suppression;
+  deletion of U preserving V/global values; AtomicFile write failure restoring
+  U's in-memory bucket; independent encoded readback proving U absent; duplicate
+  user removal idempotency; admission-vs-DELETING serialization.
+- Coordinator Stage SUBSYSTEMS_PURGED invokes the location hook, but still
+  returns a retryable pending-hook error until AccountManager and notification
+  hooks are also implemented. The overall coordinator remains unable to return
+  SUCCESS or persist DELETED from this slice alone.
+
+E. Non-actions
+- Do not change BLocationConfig/BLocation/BCell Parcel schemas.
+- Do not alter global fake-location behavior or existing mode constants.
+- No real profile test, no device install, no host preference cleanup and no
+  attempt to complete unrelated C2.3 subsystems in this source slice.
+
+END LOCATION IMPLEMENTATION FREEZE

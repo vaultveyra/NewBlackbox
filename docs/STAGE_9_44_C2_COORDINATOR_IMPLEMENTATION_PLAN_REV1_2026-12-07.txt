@@ -579,3 +579,112 @@ DISPOSITION:
   reporting deletion SUCCESS while those hooks/verifier remain incomplete.
 
 END GATE-RECOVERY EXACT-HEAD VERIFICATION
+
+
+----------------------------------------------------------------------
+9.J ACCOUNTMANAGER C2.3 TEARDOWN + ADMISSION LEASE — PRE-SOURCE FREEZE
+----------------------------------------------------------------------
+
+Source-audited current state:
+- BAccountManagerService.commitScopeMutation() serializes composite account
+  mutations through mCompositeTransactionLock and persists account-scopes.bin,
+  but it does not acquire the target user's UserAdmissionGate lease.
+- AccountScopeResolver verifies ACTIVE/current identity at scope capture and
+  again at commit entry, but that check is not atomic with the subsequent
+  mutation/AtomicFile write.
+- deleteUserWithResult closes and drains UserAdmissionGate before the durable
+  ACTIVE -> DELETING transition. Because AccountManager mutations do not hold
+  that gate across their persistence operation, a mutation can pass isCurrent()
+  and race the transition/teardown boundary.
+- BAccountManagerService already owns mScopedUserAccountsMap, mTokenCaches and
+  a global mSessions collection. Session has an immutable AccountScope and an
+  atomic terminal flag. No exact-user deletion hook currently purges all three.
+- CompositeAccountStore has exact-key remove(AccountScopeKey) only; it has no
+  atomic all-packages-for-one-user removal + independent readback operation.
+- accounts.conf is outside this stage and remains forbidden for read, write,
+  migration, fallback, deletion or backup.
+
+Normative C2.3 account contract:
+1. Every composite account mutation must acquire the exact user admission
+   lease before entering mCompositeTransactionLock and hold it through
+   mutation, AtomicFile commit and in-memory publication/rollback.
+2. Never hold the UserAdmissionGate monitor while running the mutation or
+   AtomicFile I/O. Use the existing withActiveUser lease API; the gate monitor
+   may only change accepting/inFlight counters.
+3. Deletion closes admission and drains all already-admitted account writes
+   before persisting DELETING. A write that begins after gate closure must fail
+   closed; a write admitted earlier must finish before the journal transition.
+4. Implement BAccountManagerService.removeUserForDeletion(userId, timeout):
+   - require exact non-negative target userId and a durable DELETING lifecycle;
+   - snapshot and cancel only Sessions whose captured AccountScope.userId
+     equals the target; never hold mSessions or account locks while calling
+     Binder, unbinding a service or notifying a response;
+   - remove every CompositeAccountStore record whose virtualUserId equals the
+     target, across packages, in one atomic candidate commit;
+   - independently reload/decode the committed store and prove no target
+     composite key remains;
+   - only after durable commit/readback, remove the exact target keys from
+     mScopedUserAccountsMap and remove TokenCache entries whose userId is the
+     target; preserve all other user IDs and verify target absence in memory;
+   - repeated removal is idempotent and reports a verified result;
+   - persistence/readback failure returns false/typed failure and must not
+     claim cleanup. Do not delete the live in-memory committed state before
+     successful persistence/readback.
+5. The hook must preserve every package scope for every sibling user. It may
+   remove all packages belonging to the deleted numeric virtualUserId because
+   the lifecycle operation deletes that exact virtual user.
+6. No legacy numeric-only accounts.conf row is examined, imported, attributed,
+   rewritten or deleted. Legacy ownership remains unconfirmed and outside the
+   composite purge result.
+7. Coordinator Stage SUBSYSTEMS_PURGED must not advance until location,
+   AccountManager (including Session + TokenCache) and notification hooks all
+   return verified success. The current location-only implementation must
+   remain retryable until all required hooks are present.
+8. Final coordinator verification independently reads the composite store and
+   checks that no target user key remains. Map removal alone is not proof.
+
+Required synthetic tests (all synthetic-only, temporary/in-memory stores):
+- ACC-DEL-01: an in-flight AccountManager mutation lease drains before the
+  deletion journal may commit DELETING.
+- ACC-DEL-02: mutation started after gate closure is rejected before store
+  mutation; sibling-user mutation remains admitted.
+- ACC-DEL-03: deletion cancels only target-user Sessions; sibling Sessions
+  continue; duplicate/out-of-order callbacks cannot commit after cancellation.
+- ACC-DEL-04: atomic removal of all target package scopes preserves same-
+  package/different-user and same-user/different-package sibling state exactly.
+- ACC-DEL-05: injected AtomicFile write failure leaves the prior durable store
+  and live maps/caches unchanged; reports retryable failure.
+- ACC-DEL-06: successful commit plus independent readback proves target
+  absence; repeated cleanup is idempotent.
+- ACC-DEL-07: TokenCache purge removes every target-user entry and preserves
+  sibling package/user entries.
+- ACC-DEL-08: session callback after DELETING/process-incarnation invalidation
+  cannot recreate a target bucket or persist a token.
+- ACC-DEL-09: sentinel legacy accounts.conf bytes and absence of .bak remain
+  byte-for-byte unchanged before/after all account deletion tests.
+- ACC-DEL-10: unreadable/corrupt readback is fail-closed and does not report
+  subsystem success.
+
+Lock / callback constraints:
+- Lock order: lifecycle gate lease (counter acquired/released without retaining
+  its monitor) -> mCompositeTransactionLock -> brief mScopedAccountsLock or
+  BUserAccounts.lock; do not hold account-map locks during I/O.
+- Session snapshots are taken under mSessions only; release that lock before
+  cancel/close/Binder callbacks.
+- TokenCache iteration occurs under mTokenCaches only; never while holding
+  BUserAccounts.lock or mSessions.
+- No Binder, PackageManager, authenticator, file I/O or wait occurs while
+  holding mScopedAccountsLock or mSessions.
+- A session callback revalidates the captured AccountScope and must acquire
+  the target user admission lease before any persistent mutation.
+
+Acceptance gate:
+- Source review of every write path and asynchronous callback.
+- ACC-DEL-01..10 pass on the exact branch head.
+- Account store independently reads back target absence and verifies sibling
+  record preservation.
+- C2.3 Stage SUBSYSTEMS_PURGED remains retryable until notification and all
+  other required subsystem work is implemented.
+- No Stage 9.44 SUCCESS / DELETED tombstone until independent final verifier.
+
+END ACCOUNTMANAGER C2.3 PRE-SOURCE FREEZE

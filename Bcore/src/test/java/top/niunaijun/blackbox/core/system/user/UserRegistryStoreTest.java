@@ -113,8 +113,10 @@ public class UserRegistryStoreTest {
         assertTrue(store.markUserActive(5));
         assertEquals(UserRegistryStore.ADMISSION_ALREADY_ACTIVE,
                 store.reserveExplicitUserId(5));
-        assertEquals(UserRegistryStore.ADMISSION_REJECTED,
-                store.reserveExplicitUserId(-1));
+        for (int invalidId : new int[]{-1, -2, Integer.MIN_VALUE}) {
+            assertEquals(UserRegistryStore.ADMISSION_REJECTED,
+                    store.reserveExplicitUserId(invalidId));
+        }
         assertEquals(5, store.getHighWaterUserId());
     }
 

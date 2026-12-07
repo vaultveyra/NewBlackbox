@@ -54,6 +54,28 @@ public class BUserManager extends BlackManager<IBUserManagerService> {
         return null;
     }
 
+    /**
+     * Allocates one monotonic virtual-user ID. Do not retry after DeadObjectException:
+     * the service may already have durably reserved the ID before its reply was lost.
+     */
+    public BUserInfo createUserWithNextId() {
+        try {
+            IBUserManagerService service = getService();
+            if (service != null) {
+                return service.createUserWithNextId();
+            }
+            Slog.w(TAG, "UserManager service is null, cannot allocate user ID");
+        } catch (DeadObjectException e) {
+            Slog.w(TAG, "UserManager service died during ID allocation; not retrying to avoid consuming another ID", e);
+            clearServiceCache();
+        } catch (RemoteException e) {
+            Slog.e(TAG, "RemoteException in createUserWithNextId", e);
+        } catch (Exception e) {
+            Slog.e(TAG, "Unexpected error in createUserWithNextId", e);
+        }
+        return null;
+    }
+
     public void deleteUser(int userId) {
         try {
             IBUserManagerService service = getService();

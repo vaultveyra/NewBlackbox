@@ -1338,3 +1338,38 @@ Protected boundaries:
 - No signing, release, upload, deployment or Telegram step was run.
 
 END EXACT-HEAD CI SUCCESS CHECKPOINT
+
+
+======================================================================
+36. ACC-DEL-11 EXPLICIT BUCKET-MATERIALIZATION TEST GAP
+Date: 2026-12-07
+Source baseline: da6a783e7cefea916ccda015a369dfda46912607
+
+Review finding:
+- BAccountManagerService.getUserAccounts(AccountScope) is source-wrapped by
+  AccountScopeAdmission.runWithSystemLease before the scoped map lookup and
+  lazy BUserAccounts construction.
+- The exact-head green CI includes generic AccountScopeAdmission gate-drain
+  tests, but the committed suite does not yet include a dedicated
+  lazy-bucket-materialization fixture for ACC-DEL-11.
+- Therefore Addendum 9.M acceptance ACC-DEL-11 remains PARTIAL until the
+  deterministic map fixture is added and the exact changed test head is green.
+
+Authorized narrow action:
+- Add one synthetic test to AccountScopeAdmissionTest. It will hold an admitted
+  target lookup before bucket insertion, close target admission, prove deletion
+  drain waits, release the admitted lookup, prove a fresh post-close target
+  lookup is rejected before map mutation, and prove a sibling-user lookup
+  still materializes independently.
+- Use only a local in-memory Map, synthetic AccountScope objects and the fake
+  lease provider. No BAMS live service, real user/account data or device state.
+- No production source behavior is changed by this test-only step.
+
+Required verification:
+- Exact changed-head CI must pass :Bcore:testDebugUnitTest and the configured
+  Debug compile/package tasks, with the worktree-clean check successful.
+- ACC-DEL-11 may be marked covered only after the test assertion and exact-head
+  CI result are both recorded.
+- This test does not replace Stage 9.10's 37-case matrix or live Binder tests.
+
+END ACC-DEL-11 TEST GAP RECORD

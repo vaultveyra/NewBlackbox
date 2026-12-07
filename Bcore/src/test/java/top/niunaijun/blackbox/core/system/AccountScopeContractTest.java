@@ -128,6 +128,8 @@ public class AccountScopeContractTest {
         assertEquals(10042, trusted.getInt(AccountManager.KEY_CALLER_UID));
         assertEquals(4207, trusted.getInt(AccountManager.KEY_CALLER_PID));
         assertEquals("preserved", trusted.getString("synthetic.extra"));
+        assertTrue(trusted.getBoolean(
+                top.niunaijun.blackbox.utils.compat.AccountManagerCompat.KEY_NOTIFY_ON_FAILURE));
     }
 
     @Test

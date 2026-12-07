@@ -147,3 +147,59 @@ This plan does not authorize destructive testing on a real profile, real
 account, host preference store, or physical-device user data.
 
 END OF REVISION 1
+
+
+======================================================================
+4. C2.1 EXECUTION RESULT — 2026-12-07
+======================================================================
+Source commit: 26e015354ce0ef4d8336df0bae0d2d77cf6f6711
+Pms fail-closed gate commit: 7079a512be1df057c022cfd9b9dd80db684e4ce5
+Exact tested head: 7079a512be1df057c022cfd9b9dd80db684e4ce5
+CI run: 47854598124 / job 146752249940 — SUCCESS.
+Gradle: BUILD SUCCESSFUL in 2m 34s; 130 actionable tasks.
+
+Completed and exact-head CI verified:
+- root-confined verified file deletion helper;
+- CE / DE / external app-data / per-user OBB result propagation;
+- package-code removal verification;
+- package uninstall lock-order correction and package-map short critical sections;
+- no metadata removal following failed package executor;
+- save failure restores package user-state and propagates error;
+- stable package-name snapshot before deletion operations;
+- direct Pms deleteUser AIDL entrypoint now fails closed;
+- five synthetic FileUtils deletion tests;
+- Bcore/App unit-test tasks, Debug builds, test APK compile and clean worktree.
+
+Not included in C2.1:
+- a typed BUserManager result-bearing deletion API;
+- orchestrating UserRegistryStore journal and retry/resume;
+- ActivityStack / ActiveServices / UserSpace drain and resurrection barriers;
+- real user-keyed Job cancellation at host scheduler;
+- cancellable location listener executor and atomic user-config purge;
+- composite AccountManager cleanup hooks and Session cancellation;
+- verified notification, process-death, host metadata and shortcut teardown;
+- integrated T1-T100 and device/runtime tests.
+
+The direct package-service delete endpoint was intentionally disabled to
+prevent bypassing UserManager lifecycle. The legacy UserManager delete path
+must be replaced by C2.2 before a user-facing delete operation can succeed.
+
+No signing, artifact upload, Release, deployment, Telegram, account access or
+production-data operation was performed.
+
+======================================================================
+5. C2.2 / C2.3 NEXT IMPLEMENTATION BOUNDARY
+======================================================================
+C2.2 may expose deleteUserWithResult only alongside real orchestration:
+- begin/resume the existing durable operationId;
+- enforce DELETING admission;
+- invoke result-bearing subsystem hooks in Stage 9.44 order;
+- persist progress only after verified stage completion;
+- mark retryable and retain identity on every failed/unsupported hook;
+- write VERIFIED and DELETED only after independent postcondition readback.
+A coordinator must not be a "begin journal + success" wrapper.
+
+C2.3 remains a hard gate. A missing Activity/Job/Location/Account/notification/
+process/storage/host-metadata/shortcut hook blocks SUCCESS and remains an
+explicit retryable failure until implemented and tested.
+END UPDATE

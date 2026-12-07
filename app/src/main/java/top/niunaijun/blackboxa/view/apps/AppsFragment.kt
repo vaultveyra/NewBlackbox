@@ -201,7 +201,7 @@ class AppsFragment : Fragment() {
         }
     }
 
-        private fun interceptTouch() {
+    private fun interceptTouch() {
         try {
             val point = Point()
             var isScrolling = false
@@ -295,6 +295,7 @@ class AppsFragment : Fragment() {
     }
 
     private fun onItemMove(fromPosition: Int, toPosition: Int) {
+        if (!ProfilePageIdentity.isRealUserId(userID)) return
         try {
             
             val items = mAdapter.getItems()
@@ -407,7 +408,7 @@ class AppsFragment : Fragment() {
 
             viewModel.resultLiveData.observe(viewLifecycleOwner) {
                 try {
-                    if (!TextUtils.isEmpty(it)) {
+                    if (ProfilePageIdentity.isRealUserId(userID) && !TextUtils.isEmpty(it)) {
                         hideLoading()
                         requireContext().toast(it)
                         viewModel.getInstalledApps(userID)
@@ -433,7 +434,8 @@ class AppsFragment : Fragment() {
 
             viewModel.updateSortLiveData.observe(viewLifecycleOwner) {
                 try {
-                    if (this::mAdapter.isInitialized) {
+                    if (ProfilePageIdentity.isRealUserId(userID)
+                            && this::mAdapter.isInitialized) {
                         viewModel.updateApkOrder(userID, mAdapter.getItems())
                     }
                 } catch (e: Exception) {

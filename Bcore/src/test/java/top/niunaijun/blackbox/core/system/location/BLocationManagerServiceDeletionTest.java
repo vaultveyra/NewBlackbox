@@ -119,7 +119,7 @@ public class BLocationManagerServiceDeletionTest {
 
         assertEquals(0, notifications.get());
         assertEquals(0, service.listenerCountForTest());
-        assertTrue(service.isPersistedUserBucketAbsentForTest(4));
+        assertFalse(service.hasPersistedUserConfigForTest(4));
     }
 
     @Test
@@ -144,7 +144,7 @@ public class BLocationManagerServiceDeletionTest {
                 service.getPattern(8, "com.example.beta"));
         assertEquals(51.5, service.getGlobalLocation().getLatitude(), 0.0001);
         assertEquals(7.4, service.getGlobalLocation().getLongitude(), 0.0001);
-        assertTrue(service.isPersistedUserBucketAbsentForTest(7));
+        assertFalse(service.hasPersistedUserConfigForTest(7));
         assertTrue(service.hasPersistedUserConfigForTest(8));
     }
 
@@ -172,7 +172,7 @@ public class BLocationManagerServiceDeletionTest {
         assertTrue(service.removeUserForDeletion(12, 2000L));
         assertFalse(service.hasUserConfigForTest(12));
         assertTrue(service.hasUserConfigForTest(13));
-        assertTrue(service.isPersistedUserBucketAbsentForTest(12));
+        assertFalse(service.hasPersistedUserConfigForTest(12));
     }
 
     @Test
@@ -249,7 +249,7 @@ public class BLocationManagerServiceDeletionTest {
 
         assertTrue(service.removeUserForDeletion(30, 2000L));
         assertTrue(service.removeUserForDeletion(30, 2000L));
-        assertTrue(service.isPersistedUserBucketAbsentForTest(30));
+        assertFalse(service.hasPersistedUserConfigForTest(30));
         assertFalse(service.hasUserConfigForTest(30));
     }
 

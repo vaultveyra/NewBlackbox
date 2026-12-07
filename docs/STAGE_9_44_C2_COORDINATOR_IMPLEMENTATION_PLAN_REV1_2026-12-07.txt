@@ -1570,3 +1570,63 @@ Verification:
   until the latest suite executes and exact-head CI succeeds.
 
 END HOST JOB ID WRAPAROUND / CI PATH CHECKPOINT
+
+
+----------------------------------------------------------------------
+9.T JOB OWNER STORE PROCESS-BOUNDARY / CROSS-PROCESS EXCLUSION GATE
+----------------------------------------------------------------------
+
+Source-audit finding (2026-12-07):
+- JobOwnerStore.FILE_LOCKS is a static ConcurrentHashMap keyed by the
+  absolute store path. It serializes independent JobOwnerStore instances only
+  within the same Android process / JVM.
+- AtomicFileStorage provides atomic replacement and recovery semantics; it
+  does not, by itself, provide a cross-process mutex around the complete
+  read-modify-write transaction.
+- The 20-instance concurrency test creates multiple store objects in one
+  Robolectric process. It validates same-process contention, not contention
+  between Android processes.
+- No current production caller is connected to JobOwnerStore. Therefore this
+  finding is an integration precondition, not evidence of an already active
+  runtime race.
+
+Mandatory integration contract:
+1. BJobManagerService in the single authoritative BlackBox system process is
+   the sole owner/constructor of JobOwnerStore. Keep the instance private to
+   that service and initialize/load it once during systemReady before accepting
+   Job operations.
+2. Do not construct or open JobOwnerStore from :p0..:p49 proxy processes,
+   AppJobServiceDispatcher, ProcessManager, callback services, or UI code.
+   Those components must route requests through the owning system service.
+3. ProcessManager may consume only the immutable in-memory reserved-bpid
+   snapshot published by the owner service. It must not open the file or
+   acquire the JobOwnerStore lock.
+4. Any startup/process-identity ambiguity, owner-service unavailability, or
+   ledger initialization failure blocks Job scheduling and bpid reuse. Never
+   interpret the unavailable owner service as an empty ledger.
+5. If future architecture requires direct access from more than one process,
+   stop this integration plan and first introduce a real cross-process
+   transaction boundary (central Binder service or a separately reviewed
+   process-shared lock protocol) plus a multi-process race/recovery test.
+   AtomicFile alone is not an acceptable substitute.
+
+New acceptance criteria:
+- JOB-LOCK-04: prove that only the designated owner process constructs and
+  mutates JobOwnerStore; non-owner process paths cannot open it directly.
+- JOB-LOCK-05: proxy-process schedule/cancel/callback paths communicate only
+  through the owner service and fail closed when that service is unavailable.
+- JOB-LOCK-06: after owner-process death/restart, the service reloads and
+  validates the durable ledger before publishing the reserved-bpid snapshot
+  or accepting new Job operations.
+- If the design changes to multi-process direct access, replace JOB-LOCK-04
+  with a deterministic two-process contention test proving unique IDs,
+  intact CRC/records, and no lost update across simultaneous writers.
+
+Status:
+- Static source finding documented; no production caller exists yet.
+- No JobScheduler integration, ProcessManager integration, proxy callback
+  routing, or deletion hook is approved by this addendum.
+- Exact-head CI for the extended 18-test source suite remains pending; do not
+  treat this documentation update as a test or implementation pass.
+
+END JOB OWNER STORE PROCESS-BOUNDARY GATE

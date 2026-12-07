@@ -106,6 +106,75 @@ public class AccountScopeAdmissionTest {
         assertEquals(12, provider.lastUserId);
     }
 
+    @Test
+    public void lazyBucketMaterializationDrainsAndCannotReappearAfterClosure()
+            throws Exception {
+        FakeLeaseProvider provider = new FakeLeaseProvider();
+        FakeGate target = provider.gate(5);
+        CountDownLatch lookupAdmitted = new CountDownLatch(1);
+        CountDownLatch releaseLookup = new CountDownLatch(1);
+        Map<Integer, String> scopedBuckets = new HashMap<>();
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<String> inFlightLookup = executor.submit(() ->
+                    AccountScopeAdmission.runWithLease(scope(5), provider, () -> {
+                        lookupAdmitted.countDown();
+                        assertTrue("release the already-admitted lookup",
+                                releaseLookup.await(2, TimeUnit.SECONDS));
+                        synchronized (scopedBuckets) {
+                            String bucket = scopedBuckets.get(5);
+                            if (bucket == null) {
+                                bucket = "synthetic-user-5";
+                                scopedBuckets.put(5, bucket);
+                            }
+                            return bucket;
+                        }
+                    }));
+            assertTrue("target lookup must acquire its lease",
+                    lookupAdmitted.await(1, TimeUnit.SECONDS));
+
+            Future<Boolean> deletionDrain =
+                    executor.submit(() -> target.closeAndDrain(2000L));
+            assertTrue("target gate must close", target.awaitClosed(1000L));
+            assertFalse("deletion must wait for the in-flight bucket lookup",
+                    deletionDrain.isDone());
+
+            releaseLookup.countDown();
+            assertEquals("synthetic-user-5", inFlightLookup.get(1, TimeUnit.SECONDS));
+            assertTrue("deletion drain completes after lookup leaves",
+                    deletionDrain.get(1, TimeUnit.SECONDS));
+
+            try {
+                AccountScopeAdmission.runWithLease(scope(5), provider, () -> {
+                    synchronized (scopedBuckets) {
+                        scopedBuckets.put(5, "must-not-resurrect");
+                    }
+                    return null;
+                });
+                fail("post-close target lookup must be rejected before map mutation");
+            } catch (SecurityException expected) {
+                // Expected: target admission is closed.
+            }
+
+            AccountScopeAdmission.runWithLease(scope(6), provider, () -> {
+                synchronized (scopedBuckets) {
+                    scopedBuckets.put(6, "synthetic-user-6");
+                }
+                return null;
+            });
+
+            synchronized (scopedBuckets) {
+                assertEquals("synthetic-user-5", scopedBuckets.get(5));
+                assertEquals("synthetic-user-6", scopedBuckets.get(6));
+                assertEquals("rejected target lookup must not change the map",
+                        2, scopedBuckets.size());
+            }
+        } finally {
+            releaseLookup.countDown();
+            executor.shutdownNow();
+        }
+    }
+
     private static final class FakeLeaseProvider
             implements AccountScopeAdmission.LeaseProvider {
         private final Map<Integer, FakeGate> gates = new HashMap<>();

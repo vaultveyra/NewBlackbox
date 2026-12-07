@@ -23,12 +23,18 @@ import top.niunaijun.blackbox.core.system.pm.BPackageManagerService;
 import top.niunaijun.blackbox.utils.CloseUtils;
 import top.niunaijun.blackbox.utils.FileUtils;
 
-
 public class BUserManagerService extends IBUserManagerService.Stub implements ISystemService {
+    private static final String TAG = "BUserManagerService";
     private static BUserManagerService sService = new BUserManagerService();
+
     public final HashMap<Integer, BUserInfo> mUsers = new HashMap<>();
     public final Object mUserLock = new Object();
-    private UserRegistryStore mRegistry;
+
+    // Serializes user.conf snapshots and registry state transitions. It is
+    // never acquired while holding mUserLock or mUsers.
+    private final Object mUserOperationLock = new Object();
+    private volatile UserRegistryStore mRegistry;
+    private volatile boolean mRegistryReady;
 
     public static BUserManagerService get() {
         return sService;
@@ -36,79 +42,193 @@ public class BUserManagerService extends IBUserManagerService.Stub implements IS
 
     @Override
     public void systemReady() {
+        mRegistryReady = false;
+        mRegistry = null;
         if (!scanUserL()) {
-            Log.e("BUserManagerService", "Registry migration stopped: legacy user.conf is unreadable");
+            Log.e(TAG, "Registry migration stopped: legacy user.conf is unreadable");
             return;
         }
         try {
             Set<Integer> legacyIds = new HashSet<>();
-            synchronized (mUsers) {
-                legacyIds.addAll(mUsers.keySet());
+            synchronized (mUserLock) {
+                synchronized (mUsers) {
+                    legacyIds.addAll(mUsers.keySet());
+                }
             }
             Set<Integer> directoryIds = discoverDirectoryUserIds();
             UserRegistryStore registry =
                     new UserRegistryStore(BEnvironment.getUserRegistryConf());
             registry.loadOrMigrate(legacyIds, directoryIds);
             mRegistry = registry;
-            Log.i("BUserManagerService", "Virtual-user registry loaded; highWater="
+            mRegistryReady = true;
+            Log.i(TAG, "Virtual-user registry loaded; highWater="
                     + registry.getHighWaterUserId());
-            Log.w("BUserManagerService",
+            Log.w(TAG,
                     "One-time legacy limitation: IDs deleted before migration with every record and directory trace removed cannot be reconstructed.");
         } catch (Exception e) {
             mRegistry = null;
-            Log.e("BUserManagerService", "Virtual-user registry migration failed closed", e);
+            mRegistryReady = false;
+            Log.e(TAG, "Virtual-user registry migration failed closed", e);
         }
     }
 
     @Override
     public BUserInfo getUserInfo(int userId) {
+        if (userId < 0 || !isRegistryActive(userId)) {
+            return null;
+        }
         synchronized (mUserLock) {
-            return mUsers.get(userId);
+            synchronized (mUsers) {
+                return mUsers.get(userId);
+            }
         }
     }
 
     @Override
     public boolean exists(int userId) {
-        synchronized (mUsers) {
-            return mUsers.get(userId) != null;
+        if (userId < 0 || !isRegistryActive(userId)) {
+            return false;
+        }
+        synchronized (mUserLock) {
+            synchronized (mUsers) {
+                return mUsers.containsKey(userId);
+            }
         }
     }
 
+    /**
+     * Strict compatibility entry point: only a never-before-admitted ID above
+     * the persisted high-water mark can be claimed. Existing ACTIVE users are
+     * returned idempotently; PROVISIONING, retired and unknown lower IDs fail.
+     */
     @Override
     public BUserInfo createUser(int userId) throws RemoteException {
-        synchronized (mUserLock) {
-            if (exists(userId)) {
-                return getUserInfo(userId);
-            }
-            return createUserLocked(userId);
+        if (userId < 0 || !isRegistryReady()) {
+            return null;
         }
+        synchronized (mUserOperationLock) {
+            BUserInfo existing = getUserInfo(userId);
+            if (existing != null) {
+                return existing;
+            }
+            try {
+                int admission = mRegistry.reserveExplicitUserId(userId);
+                if (admission == UserRegistryStore.ADMISSION_ALREADY_ACTIVE) {
+                    // Registry and user.conf disagree. Do not silently recreate
+                    // or rewrite an ACTIVE identity whose record is missing.
+                    return null;
+                }
+                if (admission != UserRegistryStore.ADMISSION_RESERVED) {
+                    return null;
+                }
+                return persistAndActivateReservedUser(userId);
+            } catch (IOException e) {
+                Log.e(TAG, "Explicit virtual-user admission failed for " + userId, e);
+                return null;
+            }
+        }
+    }
+
+    /**
+     * Canonical allocator entry point. The ID is durably reserved before it is
+     * returned and user.conf must commit before lifecycle becomes ACTIVE.
+     */
+    @Override
+    public BUserInfo createUserWithNextId() throws RemoteException {
+        if (!isRegistryReady()) {
+            return null;
+        }
+        synchronized (mUserOperationLock) {
+            try {
+                int userId = mRegistry.reserveNextUserId();
+                return persistAndActivateReservedUser(userId);
+            } catch (IOException e) {
+                Log.e(TAG, "Monotonic virtual-user allocation failed", e);
+                return null;
+            }
+        }
+    }
+
+    private BUserInfo persistAndActivateReservedUser(int userId) {
+        BUserInfo created = new BUserInfo();
+        created.id = userId;
+        created.status = BUserStatus.ENABLE;
+        created.createTime = System.currentTimeMillis();
+
+        ArrayList<BUserInfo> snapshot = snapshotUsers();
+        for (BUserInfo current : snapshot) {
+            if (current.id == userId) {
+                // A stale map row must not be overwritten by a new reservation.
+                return null;
+            }
+        }
+        snapshot.add(created);
+
+        // No user-map monitor is held across AtomicFile I/O. If the write fails,
+        // the durable PROVISIONING reservation remains burned and is never
+        // returned to the caller as a usable profile.
+        if (!saveUserInfoSnapshot(snapshot)) {
+            return null;
+        }
+
+        try {
+            if (!mRegistry.markUserActive(userId)) {
+                Log.e(TAG, "Registry refused PROVISIONING -> ACTIVE for " + userId);
+                return null;
+            }
+        } catch (IOException e) {
+            // user.conf is durable but the registry remains PROVISIONING; on
+            // restart loadOrMigrate reconciles this exact matching user.conf ID.
+            Log.e(TAG, "Could not commit ACTIVE lifecycle state for " + userId, e);
+            return null;
+        }
+
+        synchronized (mUserLock) {
+            synchronized (mUsers) {
+                if (mUsers.containsKey(userId)) {
+                    // An unexpected concurrent writer is an integrity failure.
+                    Log.e(TAG, "User map changed during serialized creation for " + userId);
+                    return null;
+                }
+                mUsers.put(userId, created);
+            }
+        }
+        return created;
     }
 
     @Override
     public List<BUserInfo> getUsers() {
-        synchronized (mUsers) {
-            ArrayList<BUserInfo> bUsers = new ArrayList<>();
-            for (BUserInfo value : mUsers.values()) {
-                if (value.id >= 0) {
-                    bUsers.add(value);
+        if (!isRegistryReady()) {
+            return new ArrayList<>();
+        }
+        try {
+            Set<Integer> activeIds = new HashSet<>(mRegistry.getActiveUserIds());
+            ArrayList<BUserInfo> result = new ArrayList<>();
+            for (BUserInfo info : snapshotUsers()) {
+                if (activeIds.contains(info.id)) {
+                    result.add(info);
                 }
             }
-            return bUsers;
+            return result;
+        } catch (IOException e) {
+            Log.e(TAG, "Could not enumerate ACTIVE virtual users; failing closed", e);
+            return new ArrayList<>();
         }
     }
 
     public List<BUserInfo> getAllUsers() {
-        synchronized (mUsers) {
-            return new ArrayList<>(mUsers.values());
-        }
+        return getUsers();
     }
 
+    /**
+     * Legacy destructive entry point retained for source compatibility.
+     * Stage C2 replaces this method with the verified Stage 9.44 coordinator.
+     */
     @Override
     public void deleteUser(int userId) throws RemoteException {
         synchronized (mUserLock) {
             synchronized (mUsers) {
                 BPackageManagerService.get().deleteUser(userId);
-
                 mUsers.remove(userId);
                 saveUserInfoLocked();
                 FileUtils.deleteDir(BEnvironment.getUserDir(userId));
@@ -117,15 +237,52 @@ public class BUserManagerService extends IBUserManagerService.Stub implements IS
         }
     }
 
-    private BUserInfo createUserLocked(int userId) {
-        BUserInfo bUserInfo = new BUserInfo();
-        bUserInfo.id = userId;
-        bUserInfo.status = BUserStatus.ENABLE;
-        mUsers.put(userId, bUserInfo);
-        synchronized (mUsers) {
-            saveUserInfoLocked();
+    private boolean isRegistryReady() {
+        return mRegistryReady && mRegistry != null;
+    }
+
+    private boolean isRegistryActive(int userId) {
+        UserRegistryStore registry = mRegistry;
+        if (userId < 0 || !mRegistryReady || registry == null) {
+            return false;
         }
-        return bUserInfo;
+        try {
+            return registry.isUserActive(userId);
+        } catch (IOException e) {
+            Log.e(TAG, "Lifecycle lookup failed closed for user " + userId, e);
+            return false;
+        }
+    }
+
+    private ArrayList<BUserInfo> snapshotUsers() {
+        synchronized (mUserLock) {
+            synchronized (mUsers) {
+                return new ArrayList<>(mUsers.values());
+            }
+        }
+    }
+
+    private boolean saveUserInfoSnapshot(List<BUserInfo> snapshot) {
+        Parcel parcel = Parcel.obtain();
+        AtomicFile atomicFile = new AtomicFile(BEnvironment.getUserInfoConf());
+        FileOutputStream output = null;
+        try {
+            parcel.writeTypedList(snapshot);
+            output = atomicFile.startWrite();
+            FileUtils.writeParcelToOutput(parcel, output);
+            atomicFile.finishWrite(output);
+            output = null;
+            return true;
+        } catch (IOException e) {
+            if (output != null) {
+                atomicFile.failWrite(output);
+            }
+            Log.e(TAG, "Could not persist virtual-user snapshot", e);
+            return false;
+        } finally {
+            parcel.recycle();
+            CloseUtils.close(output);
+        }
     }
 
     private void saveUserInfoLocked() {
@@ -140,7 +297,7 @@ public class BUserManagerService extends IBUserManagerService.Stub implements IS
                 FileUtils.writeParcelToOutput(parcel, fileOutputStream);
                 atomicFile.finishWrite(fileOutputStream);
             } catch (IOException e) {
-                e.printStackTrace();
+                Log.e(TAG, "Legacy user.conf update failed", e);
                 atomicFile.failWrite(fileOutputStream);
             } finally {
                 CloseUtils.close(fileOutputStream);
@@ -152,31 +309,28 @@ public class BUserManagerService extends IBUserManagerService.Stub implements IS
 
     private boolean scanUserL() {
         Parcel parcel = Parcel.obtain();
-        InputStream is = null;
+        InputStream input = null;
         try {
             ArrayList<BUserInfo> loaded = new ArrayList<>();
             File userInfoConf = BEnvironment.getUserInfoConf();
             if (userInfoConf.exists()) {
-                is = new FileInputStream(userInfoConf);
-                byte[] bytes = FileUtils.toByteArray(is);
+                input = new FileInputStream(userInfoConf);
+                byte[] bytes = FileUtils.toByteArray(input);
                 parcel.unmarshall(bytes, 0, bytes.length);
                 parcel.setDataPosition(0);
-                ArrayList<BUserInfo> loadUsers =
+                ArrayList<BUserInfo> read =
                         parcel.createTypedArrayList(BUserInfo.CREATOR);
-                if (loadUsers == null) {
+                if (read == null) {
                     throw new IOException("user.conf contains a null user list");
                 }
                 HashSet<Integer> seen = new HashSet<>();
-                for (BUserInfo info : loadUsers) {
+                for (BUserInfo info : read) {
                     if (info == null || info.id < 0 || !seen.add(info.id)) {
                         throw new IOException("user.conf contains an invalid or duplicate user ID");
                     }
                     loaded.add(info);
                 }
             }
-            // Preserve the established lock order (mUserLock -> mUsers)
-            // while publishing the fully-read snapshot. No file I/O occurs
-            // inside either monitor.
             synchronized (mUserLock) {
                 synchronized (mUsers) {
                     mUsers.clear();
@@ -187,11 +341,11 @@ public class BUserManagerService extends IBUserManagerService.Stub implements IS
             }
             return true;
         } catch (Exception e) {
-            Log.e("BUserManagerService", "Failed to read legacy user.conf", e);
+            Log.e(TAG, "Failed to read legacy user.conf", e);
             return false;
         } finally {
             parcel.recycle();
-            CloseUtils.close(is);
+            CloseUtils.close(input);
         }
     }
 

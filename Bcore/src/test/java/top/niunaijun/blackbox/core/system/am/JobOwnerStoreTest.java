@@ -4,6 +4,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
+import org.robolectric.RuntimeEnvironment;
 
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
@@ -388,6 +389,40 @@ public class JobOwnerStoreTest {
         assertEquals(1, store.loadAll().size());
         assertTrue(store.isBpidReserved(14));
         assertFalse(store.isBpidReserved(15));
+    }
+
+    @Test
+    public void atomicFileStorageRoundTripsDurableOwnerAndSlotLease()
+            throws Exception {
+        File directory = new File(RuntimeEnvironment.getApplication()
+                .getCacheDir(), "job-owner-store-" + System.nanoTime());
+        assertTrue(directory.mkdirs() || directory.isDirectory());
+        File file = new File(directory, "job-owner-registry.bin");
+
+        JobOwnerStore firstProcess = new JobOwnerStore(file);
+        JobOwnerStore.JobEntry reserved = firstProcess.reserveJob(
+                owner(18, "com.example.atomic", "com.example.atomic", 180),
+                18, Collections.<Integer>emptySet());
+        assertTrue(file.isFile());
+        assertTrue(firstProcess.markHostScheduled(reserved.hostJobId, true));
+
+        JobOwnerStore afterRestart = new JobOwnerStore(file);
+        JobOwnerStore.JobEntry restored =
+                afterRestart.findByHostJobId(reserved.hostJobId);
+        assertNotNull(restored);
+        assertEquals(18, restored.owner.virtualUserId);
+        assertEquals("com.example.atomic", restored.owner.virtualPackageName);
+        assertEquals(180, restored.owner.originalJobId);
+        assertEquals(18, restored.proxyBpid);
+        assertEquals(reserved.slotLeaseGeneration,
+                restored.slotLeaseGeneration);
+        assertEquals(JobOwnerStore.STATE_ACTIVE, restored.state);
+        assertTrue(afterRestart.isBpidReserved(18));
+
+        File backup = new File(file.getPath() + ".bak");
+        file.delete();
+        backup.delete();
+        directory.delete();
     }
 
     @Test

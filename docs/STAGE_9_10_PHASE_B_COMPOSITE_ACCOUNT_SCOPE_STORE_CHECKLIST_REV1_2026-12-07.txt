@@ -212,3 +212,135 @@ No release, signing, upload, deployment or Telegram action is authorized.
 PR #4 remains OPEN / DRAFT / UNMERGED; Fork main and upstream remain untouched.
 
 END CURRENT IMPLEMENTATION / VERIFICATION RECONCILIATION
+
+
+======================================================================
+10. REV6 REQUIRED 37-CASE TRACEABILITY — EXACT SOURCE / TEST AUDIT
+Date: 2026-12-07
+Basis: REV6 Sections 6, Addendum B cases 33-36, Addendum E case 37.
+This table is a coverage audit, not a pass claim. "Partial" means a lower-layer
+source/test exists but does not prove the full contractual service behavior.
+
+01 | Same numeric userId, package A vs package B | PARTIAL
+Evidence: CompositeAccountStoreTest.sameNumericUserIdDifferentPackagesRemainIsolated.
+Gap: direct store test only; no end-to-end AIDL read/write/visibility/cache/remove.
+02 | Same package, different userIds | PARTIAL
+Evidence: CompositeAccountStoreTest.samePackageDifferentUserIdsRemainIsolated.
+Gap: direct store test only; no full AccountManager service assertion.
+03 | Explicit requested userId mismatch before storage | PARTIAL
+Evidence: AccountScopeContractTest.explicitUserMismatchFailsBeforeScopeCanBeCreated.
+Gap: no instrumented assertion that store/cache access counters remain zero.
+04 | KEY_ANDROID_PACKAGE_NAME bundle spoof | SOURCE ONLY
+Evidence: getAuthToken overwrites the trustedOptions package from captured scope.
+Gap: no negative spoof attempt test or no-sibling-token assertion.
+05 | Missing/stale/duplicate PID, PID reuse and death race | PARTIAL
+Evidence: ProcessCallerSnapshotTest unknown PID, duplicate PID and process
+incarnation/PID reuse tests.
+Gap: actual ProcessManager death/rollback/kill race not fully exercised.
+06 | Binder UID mismatch / unknown UID | PARTIAL
+Evidence: ProcessCallerSnapshotTest.unknownPidAndBinderUidMismatchFailClosed.
+Gap: no service-level positive/negative authorization integration test.
+07 | ProcessRecord package/user mismatch | NOT COVERED
+Gap: explicit mismatched ProcessRecord tuple assertion is absent.
+08 | Host/system operation allowlist | NOT COVERED
+Gap: no positive/negative test for a named host/system capability. REV6 currently
+approves zero functional HOST_OR_SYSTEM_ONLY methods.
+09 | copyAccountToUser + updateAppPermission unauthorized tests | SOURCE ONLY
+Evidence: both entrypoints throw fail-closed Security/Unsupported exceptions.
+Gap: no explicit negative tests proving no store/cache side effects.
+10 | Visibility target package cannot replace caller identity | PARTIAL
+Evidence: validateTargetPackage and AccountScopeContractTest owner/target
+separation assertion.
+Gap: no invalid target package/UID service test or side-effect counter.
+11 | Every AIDL method occurs exactly once in policy matrix | PARTIAL
+Evidence: REV6 policy table records all 34 active methods and class totals.
+Gap: no automated source-contract test parsing AIDL and matching implementation.
+12 | Unsupported listener APIs fail explicitly without side effects | SOURCE ONLY
+Evidence: registerAccountListener and unregisterAccountListener throw
+UnsupportedOperationException.
+Gap: no method-specific no-side-effect assertions.
+13 | Composite store separates same-user/different-package records | PARTIAL
+Evidence: CompositeAccountStoreTest same-numeric-user package isolation.
+Gap: not every account/secret/token operation exercised through service.
+14 | Composite store separates same-package/different-user records | PARTIAL
+Evidence: CompositeAccountStoreTest same-package different-user isolation.
+Gap: service-level integration absent.
+15 | Persistent authTokens do not collide across package scopes | PARTIAL
+Evidence: synthetic BUserAccounts token payloads persisted under distinct keys.
+Gap: no BAccountManager token lookup/mutation service-level test.
+16 | TokenCache lookup and every invalidation path symmetric | NOT COVERED
+Gap: no focused package+user+tokenType cache lookup/invalidation tests.
+17 | Atomic write failure preserves previous data and returns failure | PARTIAL
+Evidence: CompositeAccountStoreTest.failedAtomicCommitKeepsPreviousCommittedCompositeState.
+Gap: no BAccountManager auth-token/password mutation failure assertion.
+18 | Corrupt schema fails closed and never reads accounts.conf fallback | PARTIAL
+Evidence: CompositeAccountStoreTest corruption tests and sentinel legacy-file test.
+Gap: no integrated service read-path proof for corrupt store.
+19 | Process/Engine restart restores composite store | PARTIAL
+Evidence: new store instances decode persisted composite namespace.
+Gap: no AccountManager service restart/session recreation integration test.
+20 | Legacy accounts.conf byte-for-byte unchanged | COVERED AT STORE-BOUNDARY
+Evidence: CompositeAccountStoreTest.compositeStoreNeverTouchesLegacyAccountsConf.
+Gap: service-wide future regression guard still required.
+21 | Delayed authenticator success/error/cancel retains original scope | NOT COVERED
+Gap: no synthetic authenticator callback tests.
+22 | Callback after process death/token invalidation cannot persist | NOT COVERED
+Gap: no callback/process-death write rejection test.
+23 | Duplicate/out-of-order callbacks cannot commit twice | NOT COVERED
+Gap: Session terminal AtomicBoolean source exists; race test absent.
+24 | Session cancellation is exact composite scope only | NOT COVERED
+Gap: no per-scope cancellation test or deletion integration.
+25 | Callback for package A cannot write package B at same userId | NOT COVERED
+Gap: no synthetic cross-package callback mutation test.
+26 | Exact Clone cleanup removes records/cache/sessions | PARTIAL
+Evidence: CompositeAccountStoreTest exact-key idempotent remove.
+Gap: no user-wide package-scope + Session + TokenCache teardown hook.
+27 | Sibling package/user records remain byte-for-byte unchanged | PARTIAL
+Evidence: store tests preserve sibling package/user values in isolation cases.
+Gap: no full deletion transaction/readback byte-equivalence test.
+28 | Legacy unscoped rows unchanged and OWNERSHIP_UNCONFIRMED | NOT COVERED
+Gap: bytes are preserved, but the explicit unresolved-ownership reporting
+contract is not implemented/tested by the AccountManager deletion path.
+29 | Repeated cleanup idempotent; partial failures retryable | PARTIAL
+Evidence: generic deletion coordinator retry/idempotency tests and exact-key
+store removal test.
+Gap: no integrated AccountManager scope/session/cache cleanup retry test.
+30 | Same package/user remove-and-recreate guarded by generation policy | PARTIAL
+Evidence: monotonic registry high-water and retired-ID rejection tests.
+Gap: no composite Clone-generation test; numeric user IDs remain non-reusable.
+31 | API 27 and current Android behavior | NOT RUN
+Evidence: present Robolectric AccountScope/store tests target SDK 35 only.
+Gap: no API 27 runtime or real emulator/device validation.
+32 | No live accounts/authenticator/Clone/private data touched | COVERED AS NON-ACTION
+Evidence: all current fixtures use synthetic accounts and temporary/in-memory
+stores; CI has no production data, authenticator or device connection.
+33 | Persistent invalidation removes authTokens, preserves userData; write
+failure returns explicit failure | NOT COVERED
+Evidence: source implementation targets authTokens.
+Gap: no dedicated invalidation and AtomicFile fault-injection test.
+34 | Package-specific TokenCache invalidation | NOT COVERED
+Evidence: source predicate includes packageName + userId.
+Gap: no A/B same-user TokenCache test.
+35 | Caller Bundle package spoof resistance | SOURCE ONLY
+Evidence: getAuthToken builds trusted options using captured package, UID and PID.
+Gap: no hostile Bundle negative test.
+36 | Unknown/stale/DELETING user rejected before bucket materialization | SOURCE ONLY
+Evidence: AccountScopeResolver checks ACTIVE and package installation before
+getUserAccounts(scope).
+Gap: no read/write counters proving rejection precedes account-map/store access.
+37 | Atomic ProcessRecord snapshot vs registration/rollback/death/kill/PID reuse
+race | PARTIAL
+Evidence: ProcessCallerSnapshotTest.snapshotAndPidReuseMutationSerializeOnOneRegistryLock.
+Gap: test uses a synthetic generic lock/list, not actual BProcessManagerService
+registration/init rollback/onProcessDie/killPackageAsUser code paths.
+
+Coverage disposition:
+- Store-level positive separation and corruption/atomic-write protections exist.
+- 37/37 contractual test coverage is NOT achieved.
+- No test result or source annotation count is substituted for a named test
+  case. Only the exact cases above marked COVERED have their described boundary.
+- Next Stage 9.10 implementation slice: tests 33, 34, 35, 36 and 37; method-level
+  authorization and asynchronous Session lifecycle tests 07-12 and 21-30;
+  API 27 test matrix and service restart remain later verification work.
+
+END REV6 37-CASE TRACEABILITY AUDIT

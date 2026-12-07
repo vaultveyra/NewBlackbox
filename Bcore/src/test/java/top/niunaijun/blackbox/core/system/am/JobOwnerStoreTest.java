@@ -314,6 +314,29 @@ public class JobOwnerStoreTest {
     }
 
     @Test
+    public void missingHostPendingSnapshotFailsClosedWithoutWriting()
+            throws Exception {
+        MemoryStorage storage = new MemoryStorage();
+        JobOwnerStore store = store(storage);
+        try {
+            store.reserveJob(owner(1, "com.example.one",
+                            "com.example.one", 1),
+                    1, null);
+            fail("missing host pending-job snapshot must fail closed");
+        } catch (IOException expected) {
+            // Expected: null is not evidence that the host namespace is empty.
+        }
+        assertNull(storage.bytes);
+        assertTrue(store.loadAll().isEmpty());
+
+        JobOwnerStore.JobEntry validEmptySnapshot = store.reserveJob(
+                owner(1, "com.example.one", "com.example.one", 1),
+                1, Collections.<Integer>emptySet());
+        assertNotNull(validEmptySnapshot);
+        assertEquals(1, store.loadAll().size());
+    }
+
+    @Test
     public void persistedDuplicateHostIdsAndDuplicateOwnerKeysFailClosed()
             throws Exception {
         MemoryStorage storage = new MemoryStorage();

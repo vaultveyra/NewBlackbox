@@ -310,7 +310,7 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
                     userAccounts, accountType, opPackageName,
                     true );
             handleGetAccountsResult(
-                    response, accountsWithManagedNotVisible, opPackageName, userId);
+                    response, accountsWithManagedNotVisible, opPackageName, scope);
             return;
         }
 
@@ -325,7 +325,7 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
                             accounts[i] = (Account) parcelables[i];
                         }
                         handleGetAccountsResult(
-                                response, accounts, opPackageName, userId);
+                                response, accounts, opPackageName, scope);
                     }
 
                     @Override
@@ -335,6 +335,7 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
                     }
                 };
         new GetAccountsByTypeAndFeatureSession(
+                scope,
                 userAccounts,
                 retrieveAccountsResponse,
                 accountType,
@@ -361,6 +362,7 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
             return;
         }
         new GetAccountsByTypeAndFeatureSession(
+                scope,
                 userAccounts,
                 response,
                 type,
@@ -383,7 +385,7 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         
         AccountScope scope = captureCallerScope(userId);
         BUserAccounts accounts = getUserAccounts(scope);
-        new RemoveAccountSession(accounts, response, account, expectActivityLaunch).bind();
+        new RemoveAccountSession(scope, accounts, response, account, expectActivityLaunch).bind();
     }
 
     @Override
@@ -598,6 +600,7 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         }
 
         new Session(
+                scope,
                 accounts,
                 response,
                 account.type,
@@ -686,7 +689,7 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
 
         AccountScope scope = captureCallerScope(userId);
         BUserAccounts accounts = getUserAccounts(scope);
-        new Session(accounts, response, accountType, expectActivityLaunch,
+        new Session(scope, accounts, response, accountType, expectActivityLaunch,
                 true , null ,
                 false , true ) {
             @Override
@@ -764,7 +767,7 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
 
         AccountScope scope = captureCallerScope(userId);
         BUserAccounts accounts = getUserAccounts(scope);
-        new Session(accounts, response, accountType, expectActivityLaunch,
+        new Session(scope, accounts, response, accountType, expectActivityLaunch,
                 true , null ,
                 false ) {
             @Override
@@ -803,7 +806,7 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
 
         AccountScope scope = captureCallerScope(userId);
         BUserAccounts accounts = getUserAccounts(scope);
-        new Session(accounts, response, accountType, false ,
+        new Session(scope, accounts, response, accountType, false ,
                 false ,  null ,
                 false ) {
             @Override
@@ -897,48 +900,10 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
     }
 
     private void completeCloningAccount(IAccountManagerResponse response,
-                                        final Bundle accountCredentials, final Account account, final BUserAccounts targetUser,
-                                        final int parentUserId){
-        new Session(targetUser, response, account.type, false,
-                false , account.name,
-                false ) {
-            @Override
-            protected String toDebugString(long now) {
-                return super.toDebugString(now) + ", getAccountCredentialsForClone"
-                        + ", " + account.type;
-            }
-
-            @Override
-            public void run() throws RemoteException {
-                
-                for (Account acc : getAccounts(parentUserId, mContext.getPackageName())) {
-                    if (acc.equals(account)) {
-                        mAuthenticator.addAccountFromCredentials(
-                                this, account, accountCredentials);
-                        break;
-                    }
-                }
-            }
-
-            @Override
-            public void onResult(Bundle result) {
-                
-                
-                
-                
-
-                super.onResult(result);
-            }
-
-            @Override
-            public void onError(int errorCode, String errorMessage) {
-                super.onError(errorCode,  errorMessage);
-                
-                
-            }
-
-        }.bind();
-
+                                        Bundle accountCredentials, Account account,
+                                        BUserAccounts targetUser, int parentUserId) {
+        throw new SecurityException(
+                "Account cloning requires an explicit internal composite-owner capability");
     }
 
     public Account[] getAccounts(int userId, String opPackageName) {
@@ -1223,9 +1188,10 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
 
     private class RemoveAccountSession extends Session {
         final Account mAccount;
-        public RemoveAccountSession(BUserAccounts accounts, IAccountManagerResponse response,
-                                    Account account, boolean expectActivityLaunch) {
-            super(accounts, response, account.type, expectActivityLaunch,
+        public RemoveAccountSession(AccountScope scope, BUserAccounts accounts,
+                                    IAccountManagerResponse response, Account account,
+                                    boolean expectActivityLaunch) {
+            super(scope, accounts, response, account.type, expectActivityLaunch,
                     true , account.name,
                     false );
             mAccount = account;
@@ -1248,6 +1214,11 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
                     && !result.containsKey(AccountManager.KEY_INTENT)) {
                 final boolean removalAllowed = result.getBoolean(AccountManager.KEY_BOOLEAN_RESULT);
                 if (removalAllowed) {
+                    if (!isScopeCurrent()) {
+                        onError(AccountManager.ERROR_CODE_REMOTE_EXCEPTION,
+                                "AccountScope expired before account removal");
+                        return;
+                    }
                     removeAccountInternal(mAccounts, mAccount);
                 }
                 IAccountManagerResponse response = getResponseAndClose();
@@ -1277,6 +1248,7 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         private final boolean mIncludeManagedNotVisible;
 
         public GetAccountsByTypeAndFeatureSession(
+                AccountScope scope,
                 BUserAccounts accounts,
                 IAccountManagerResponse response,
                 String type,
@@ -1284,7 +1256,7 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
                 int userId,
                 String packageName,
                 boolean includeManagedNotVisible) {
-            super(accounts, response, type, false ,
+            super(scope, accounts, response, type, false ,
                     true , null ,
                     false );
             mUserId = userId;

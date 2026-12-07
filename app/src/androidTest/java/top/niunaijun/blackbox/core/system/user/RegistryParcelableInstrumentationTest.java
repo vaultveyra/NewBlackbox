@@ -88,6 +88,39 @@ public class RegistryParcelableInstrumentationTest {
     }
 
     @Test
+    public void inProgressAndRetryableResultsCannotClaimVerifiedCompletion() {
+        try {
+            new BUserDeletionResult(
+                    4, 9L, BUserDeletionResult.STATUS_IN_PROGRESS,
+                    BUserDeletionResult.STAGE_VERIFIED,
+                    false, null, Collections.<String>emptyList());
+            fail("IN_PROGRESS cannot claim VERIFIED");
+        } catch (IllegalArgumentException expected) {
+            // Expected.
+        }
+
+        try {
+            new BUserDeletionResult(
+                    4, 9L, BUserDeletionResult.STATUS_PARTIAL_RETRYABLE,
+                    BUserDeletionResult.STAGE_VERIFIED,
+                    true, "CLEANUP_INCOMPLETE", Arrays.asList("accounts"));
+            fail("PARTIAL_RETRYABLE cannot claim VERIFIED");
+        } catch (IllegalArgumentException expected) {
+            // Expected.
+        }
+
+        try {
+            new BUserDeletionResult(
+                    4, 9L, BUserDeletionResult.STATUS_IN_PROGRESS,
+                    BUserDeletionResult.STAGE_PROCESSES_STOPPED,
+                    true, null, Collections.<String>emptyList());
+            fail("IN_PROGRESS is not a retryable terminal result");
+        } catch (IllegalArgumentException expected) {
+            // Expected.
+        }
+    }
+
+    @Test
     public void successfulDeletionResultRequiresVerifiedNonRetryableCompletion() {
         try {
             new BUserDeletionResult(

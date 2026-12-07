@@ -579,6 +579,7 @@ public final class UserRegistryStore {
         if (state.records.size() > MAX_RECORDS) {
             throw new IOException("too many user registry records");
         }
+        long highestDeletionOperationId = 0L;
         for (Map.Entry<Integer, UserRecord> entry : state.records.entrySet()) {
             UserRecord record = entry.getValue();
             if (record == null || entry.getKey() != record.userId
@@ -606,6 +607,9 @@ public final class UserRegistryStore {
                 }
             } else if (record.operationId < 1L) {
                 throw new IOException("deletion record is missing operation ID");
+            } else {
+                highestDeletionOperationId = Math.max(
+                        highestDeletionOperationId, record.operationId);
             }
             if (record.lifecycleCode == BUserLifecycleState.DELETING && record.retryable) {
                 throw new IOException("DELETING record cannot be marked retryable");
@@ -623,6 +627,9 @@ public final class UserRegistryStore {
             validateBoundedString(record.errorCode, MAX_ERROR_CODE_BYTES, true);
             validateFailedComponents(record.failedComponents);
             validateFailureHistory(record.failureHistory);
+        }
+        if (state.nextDeletionOperationId <= highestDeletionOperationId) {
+            throw new IOException("next deletion operation ID is not monotonic");
         }
     }
 

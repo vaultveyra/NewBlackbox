@@ -1,0 +1,105 @@
+VEYRA VAULT — STAGE 9.10
+PHASE B IMPLEMENTATION CHECKLIST — COMPOSITE ACCOUNT SCOPE AND STORE
+Revision: 1
+Date: 2026-12-07
+Governing specification: STAGE_9_10_ACCOUNTMANAGER_COMPOSITE_SCOPE_IMPLEMENTATION_SPEC_REV6_2026-12-07.txt
+Implementation freeze: STAGE_9_10_PHASE_A_IMPLEMENTATION_FREEZE_ADDENDUM_REV1_2026-12-07.txt
+Repository: vaultveyra/NewBlackbox
+Branch: veyra/stage-9-10-9-44-implementation
+Base: main@89b59836c66f173756a4ae258cf379a957649820
+Status: PHASE B AUTHORIZED BY PRIOR USER APPROVAL; CHECKLIST BEFORE SOURCE IMPLEMENTATION
+
+1. HARD DATA BOUNDARIES
+- Durable ownership key is exactly (virtualPackageName, virtualUserId).
+- Process-incarnation token is callback authorization only; it is not part of the durable key.
+- Existing numeric-only accounts.conf must remain byte-for-byte unchanged.
+- The new store must never open accounts.conf for reading or writing.
+- No migration, copy, split, re-key, owner inference, legacy fallback, dual-write, rename or delete of accounts.conf rows.
+- No real account/password/userData/visibility/authToken/TokenCache/Session/Clone access.
+- All tests use fake Binder identities, fake ProcessRecords, fake accounts and temporary/in-memory stores.
+- No real authenticator is bound by tests.
+- No signing, release, upload, deployment, Telegram or main/upstream/PR #4 modifications.
+
+2. PHASE B WORK SEQUENCE
+B1 — Process identity proof:
+- Retain the immutable ProcessCallerSnapshot and process-incarnation token.
+- Verify every PID list add/remove/rollback/death/kill/PID assignment path uses mPidsSelfLocked.
+- Verify writer nesting is only mProcessLock -> mPidsSelfLocked.
+- Verify snapshot readers hold only mPidsSelfLocked and perform no Binder/PM/I/O/cross-lock work while held.
+- Keep mutable findProcessByPid compatibility method out of authorization paths.
+- Add deterministic race and invalid-record tests; run the Bcore test suite on the exact branch head.
+
+B2 — Immutable account scope types:
+- AccountScopeKey fields: non-empty packageName (<=255 UTF-8 bytes) and non-negative virtualUserId.
+- Equals/hashCode use exactly packageName + virtualUserId.
+- AccountScope is immutable and carries one validated ProcessCallerSnapshot, the same package/user tuple and a strictly positive operationId.
+- Scope creation must reject mismatch between ProcessCallerSnapshot.packageName / virtualUserId and the proposed durable key.
+- No public/general factory for cross-user/internal scope is added in B2; copyAccountToUser receives a separately reviewed internal capability in its own step.
+
+B3 — CompositeAccountStore VVAS v1:
+- Separate path: BEnvironment.getAccountScopesConf() -> account-scopes.bin.
+- Header: 4-byte magic VVAS (0x56564153), 4-byte schema version 1,
+  4-byte payload length, 8-byte CRC32 over payload.
+- Payload records sorted deterministically by (packageName, virtualUserId).
+- Each record stores bounded UTF-8 packageName, non-negative virtualUserId,
+  and the existing BUserAccounts Parcelable payload without changing its field order.
+- Maximum file size 32 MiB; maximum 10,000 records; package name <=255 UTF-8 bytes.
+- Reject null/empty packageName, negative IDs, duplicate composite keys,
+  BUserAccounts.userId mismatch, null/invalid record payload, bad magic/version,
+  invalid payload length, truncation, CRC mismatch, excessive bounds and trailing bytes.
+- AtomicFile commit required. Failed commit must preserve the prior file and return/throw explicit failure.
+- Missing store means empty composite store. Corrupt/unknown store means fail closed, not empty-store reset.
+- No merge, read, import or fallback from accounts.conf.
+
+B4 — Store API and publication semantics:
+- Load and decode into a private candidate map; publish only after complete validation.
+- Return immutable defensive snapshots to callers.
+- Upsert/remove operate on candidate snapshots and publish the in-memory map only after AtomicFile commit succeeds.
+- Do not hold map or BUserAccounts locks across AtomicFile, Binder, PM or authenticator operations.
+- A failed write must not be reported as a successful account/token mutation.
+
+3. REQUIRED TESTS FOR THIS PHASE
+- AccountScopeKey equality/hash distinguishes package and user in both dimensions.
+- AccountScope factory rejects UID/PID/snapshot mismatch, package mismatch and virtualUserId mismatch.
+- Snapshot process-generation invalidation rejects reused PID with a new incarnation token.
+- VVAS header, deterministic ordering, round-trip and exact BUserAccounts.userId validation.
+- Missing file initializes empty store without reading accounts.conf.
+- Corrupt magic/version/length/CRC/truncation/duplicate key/out-of-bounds/trailing bytes fail closed.
+- Atomic write failure leaves previous encoded bytes and published state unchanged.
+- Concurrent upsert/remove/snapshot tests use separate fake store instances or the documented store lock, and never expose partial decoded state.
+- Legacy boundary test uses a sentinel accounts.conf byte fixture and asserts it remains byte-for-byte unchanged and is not passed to the store.
+- Existing REV6 matrix remains mandatory: 37 Stage 9.10 synthetic test cases. The above list is additive/implementation mapping, not a replacement or claim that all 37 have been run.
+
+4. STOP CONDITIONS
+Stop implementation and record a blocker (do not guess) if:
+- Android Parcel/AtomicFile serialization cannot be validated on the declared Robolectric/test environment.
+- Existing BUserAccounts parcel payload cannot be decoded exactly without changing its field order.
+- A store schema change is required after writing source; update this checklist/spec first.
+- Any test attempts to open real accounts.conf or any user-data profile directory.
+- A package/user owner is ambiguous.
+- A test or runtime path would require a live authenticator or real account.
+- Any failed AtomicFile commit could be surfaced as successful mutation.
+
+5. PHASE B STATUS
+- Phase A contract freeze: FROZEN in REV1 addendum.
+- ProcessCallerSnapshot / ProcessRecord / BProcessManagerService source:
+  PRESENT on current branch; current post-C1 revision still needs exact-head CI.
+- ProcessCallerSnapshotTest: 5 synthetic Robolectric tests present; exact-head CI not yet recorded.
+- AccountScopeKey.java: NOT STARTED.
+- AccountScope.java: NOT STARTED.
+- account-scopes.bin path accessor: NOT STARTED.
+- CompositeAccountStore.java: NOT STARTED.
+- CompositeAccountStore tests: NOT STARTED.
+- BAccountManagerService integration: NOT STARTED.
+- TokenCache composite-scope conversion: NOT STARTED.
+- Stage 9.10 required tests: 0 / 37 executed.
+- Stage 9.44 coordinator: NOT STARTED; T1-T100 0 executed.
+
+6. ACCEPTANCE GATE
+Do not mark Phase B complete until:
+- B1 + B2 + B3 + B4 test suites pass on an exact recorded source head;
+- Bcore Debug build passes;
+- store readback confirms version, bounds, CRC and deterministic ordering;
+- legacy accounts.conf remains unchanged and untouched;
+- all errors are fail-closed and write failures preserve prior state;
+- execution record is updated with exact SHA, CI run, test counts and known unverified items.

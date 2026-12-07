@@ -610,12 +610,6 @@ public class BLocationManagerService extends IBLocationManagerService.Stub imple
         }
     }
 
-    private boolean shouldDeliver(IBinder listener, LocationRecord record) {
-        return !record.isCancelled() && listener.pingBinder()
-                && isCurrentListener(listener, record)
-                && mUserAccess.isActive(record.userId);
-    }
-
     private boolean isCurrentListener(IBinder listener, LocationRecord expected) {
         synchronized (mListenerLock) {
             return mLocationListeners.get(listener) == expected;

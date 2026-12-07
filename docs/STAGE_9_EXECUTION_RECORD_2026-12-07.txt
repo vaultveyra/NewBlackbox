@@ -718,3 +718,87 @@ Stage 9.44 completion status:
   report SUCCESS.
 - Stage 9.44 integrated T1-T100: NOT RUN.
 - Runtime/Binder/emulator/device validation: NOT RUN.
+
+
+======================================================================
+27. CURRENT EXACT-HEAD RECONCILIATION — LOCATION SLICE AND ADMISSION GATE
+Date: 2026-12-07
+Documented after explicit user acceptance of Stage 9.44, C0 REV68/Addendum 49
+and Stage 9.10 REV6.
+
+Repository checkpoint:
+- Fork: vaultveyra/NewBlackbox.
+- Isolated execution branch: veyra/stage-9-10-9-44-implementation.
+- Exact reviewed source head before this documentation update:
+  534f7ffab4c813e101ad9e7c5e4b6ef815466e23.
+- Branch comparison against Fork main: 138 ahead / 0 behind.
+- Fork main baseline remains 89b59836c66f173756a4ae258cf379a957649820.
+- Authenticated owner permission was read as ADMIN.
+- No changes were made to Fork main, upstream ALEX5402/NewBlackbox,
+  VeyraVault main or VeyraVault PR #4.
+
+Exact-head CI:
+- Workflow run: 47876417483.
+- Trigger: push; status completed; conclusion SUCCESS.
+- Job: isolated-debug-build-and-unit-tests.
+- The successful Gradle job covers the configured JVM unit-test tasks and
+  Debug module builds; Android instrumentation APK is assembled/compiled,
+  not executed on an emulator or physical device.
+- No workflow artifact upload, signing, Release, deployment or Telegram step
+  is part of this verification.
+
+Current source/test inventory at reviewed head:
+- JVM unit-test source annotations: 71 total
+  (67 Bcore + 4 App). This is a source inventory, not a report-derived test
+  execution count.
+- Android instrumentation source annotations: 4; compiled into the test APK
+  only, not device-executed.
+- Dedicated AccountScope/ProcessCallerSnapshot/CompositeAccountStore tests:
+  22 source @Test annotations.
+- Stage 9.10 contractual matrix remains NOT mapped one-to-one to all 37
+  acceptance cases. Do not mark Stage 9.10 37/37 accepted based on annotation
+  count or general CI success.
+- No actual accounts, passwords, userData, visibility, authTokens, TokenCache,
+  Session, accounts.conf or Clone-private data were accessed or altered.
+
+Stage 9.44 C2.3 exact source status:
+- Production coordinator now has the process-stop hook and the location purge
+  hook. The location slice cancels exact-user listeners, drains/awaits worker
+  completion, removes only the target user's config bucket using detached
+  candidate + serialized AtomicFile publication, and independently reads back
+  persisted state while preserving sibling/global configuration.
+- Location deletion tests currently cover seven synthetic cases.
+- C2.3 is STILL INCOMPLETE: AccountManager composite-scope/session/cache purge,
+  notification teardown, Activity/ActiveServices/UserSpace teardown, Jobs
+  scheduler isolation, host metadata and shortcut invalidation are not all
+  wired and verified. The current coordinator deliberately returns
+  SUBSYSTEM_HOOKS_PENDING at the subsystem boundary and verifyDeletion()
+  remains false. It therefore cannot report successful deletion.
+- Stage 9.44 T1-T100 has NOT been executed as one integrated acceptance suite.
+- Emulator/physical-device lifecycle validation remains NOT RUN.
+
+Newly identified P1 availability defect:
+- deleteUserWithResult closes the per-user admission gate before the coordinator
+  begins the durable ACTIVE -> DELETING journal transition.
+- If the first beginDeletion AtomicFile write fails and rolls back, the durable
+  registry remains ACTIVE, but the current IOException catch does not reopen
+  the gate. Ordinary operations can remain blocked until process restart.
+- The C2 coordinator plan now includes Addendum 9.I specifying read-from-storage
+  lifecycle confirmation and GATE-RECOVERY-01..04 synthetic acceptance tests.
+- This is a DOCUMENTED / NOT IMPLEMENTED / NOT VERIFIED requirement at this
+  checkpoint. Do not silently classify it as fixed.
+- Recovery must reopen only when a fresh durable registry read proves the
+  exact user remains ACTIVE; all other/unknown/read-error states stay closed.
+
+Current disposition:
+- Documentation update precedes any source correction, per project workflow.
+- Next code change is limited to the Stage 9.44 gate-recovery requirement on
+  this isolated branch and its synthetic tests.
+- C2.3 remaining subsystem hooks and Stage 9.10's 37-case mapping remain
+  separate incomplete work items.
+- No real Clone/user deletion, private-data inspection or destructive test
+  was performed.
+- PR #4 remains governed by its separate protection rule: OPEN / DRAFT /
+  UNMERGED; no PR #4 or VeyraVault main operation is authorized here.
+
+END CURRENT EXACT-HEAD RECONCILIATION

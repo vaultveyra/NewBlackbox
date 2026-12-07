@@ -360,7 +360,9 @@ public class JobOwnerStoreTest {
     @Test
     public void identityLengthAndSlotGenerationExhaustionFailClosed()
             throws Exception {
-        String tooLong = new String(new char[1025]).replace('\u0000', 'x');
+        char[] tooLongChars = new char[1025];
+        Arrays.fill(tooLongChars, 'x');
+        String tooLong = new String(tooLongChars);
         assertInvalidOwner(1, tooLong, "com.example.one", 1);
 
         MemoryStorage initial = new MemoryStorage();

@@ -4,6 +4,17 @@ on:
   push:
     branches:
       - "veyra/stage-9-10-9-44-implementation"
+    paths:
+      - "Bcore/**"
+      - "app/src/**"
+      - "black-reflection/**"
+      - "compiler/**"
+      - "gradle/**"
+      - "build.gradle"
+      - "settings.gradle"
+      - "gradle.properties"
+      - "gradlew"
+      - "gradlew.bat"
 
 permissions:
   contents: read

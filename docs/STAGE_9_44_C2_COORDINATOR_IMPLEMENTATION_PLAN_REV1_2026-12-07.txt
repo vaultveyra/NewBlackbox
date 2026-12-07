@@ -1539,3 +1539,34 @@ Verification boundary:
   ProcessManager allocation or proxy callback dispatch.
 
 END STORE CONCURRENCY / ATOMICFILE / MANIFEST BOUND
+
+
+----------------------------------------------------------------------
+9.R.4 HOST JOB ID WRAPAROUND AND EXACT TEST PATH TRIGGER
+----------------------------------------------------------------------
+
+Additional acceptance:
+- JOB-STORE-14: nextHostJobId at Integer.MAX_VALUE allocates that ID once,
+  wraps to the reserved minimum, skips previously occupied ledger IDs and
+  continues without duplicate allocation or arithmetic overflow.
+- The isolated CI workflow now explicitly lists both
+  Bcore/src/main/java/top/niunaijun/blackbox/core/system/am/JobOwnerStore.java
+  and
+  Bcore/src/test/java/top/niunaijun/blackbox/core/system/am/JobOwnerStoreTest.java
+  under push path filters, in addition to Bcore/** and Bcore/src/test/**.
+
+Latest test source inventory: 18 @Test methods. This remains source inventory,
+not executed count.
+
+Verification:
+- New wraparound test source commit: 37668370612e5505a8b90a7973f70cb6fd8ea3bf.
+- Exact path-trigger workflow configuration commit:
+  52e5de93f2fdf4e9a8957a1150cef8e9d5eaa04d.
+- No Check Suite or Workflow Run exists yet for either latest SHA at the time
+  of this record. The most recent startup_failure run is for older source
+  SHA a122e970..., with zero Jobs / zero Check Runs.
+- Only source head 537626b... retains a confirmed green workflow result.
+- Do not mark JOB-STORE-06, JOB-STORE-12, JOB-STORE-13 or JOB-STORE-14 PASS
+  until the latest suite executes and exact-head CI succeeds.
+
+END HOST JOB ID WRAPAROUND / CI PATH CHECKPOINT

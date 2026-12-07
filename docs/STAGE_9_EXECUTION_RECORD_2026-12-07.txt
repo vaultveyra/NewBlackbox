@@ -1136,3 +1136,69 @@ accessed or changed. PR #4 remains OPEN / DRAFT / UNMERGED; Fork main,
 upstream and VeyraVault main remain untouched.
 
 END RE-ENTRANT GATE / CI SUBMISSION CHECKPOINT
+
+
+======================================================================
+33. JOBSCHEDULER OWNERSHIP AUDIT / NETWORK-LIMITED CI RETRY
+Date: 2026-12-07
+
+Exact source head under CI:
+da6a783e7cefea916ccda015a369dfda46912607
+Workflow:
+47892091092 / run number 145
+Attempt 1 job:
+146884964940
+Attempt 1 result:
+FAILED at Gradle dependency resolution. Maven Central returned HTTP 429
+(Too Many Requests) while Gradle attempted to download
+org.robolectric:nativeruntime-dist-compat:1.0.18. The error is a repository
+rate-limit response, not an observed Java compile error or JUnit assertion
+failure. This run does not verify the submitted source.
+Action:
+The failed Job was successfully re-run as attempt 2 on the same workflow run
+and exact same source SHA. Attempt 2 job ID observed:
+146888373997.
+Latest observed status at this record update: IN_PROGRESS. No success/failure
+conclusion is claimed until the retry completes.
+
+Read-only Jobs source audit:
+- BJobManagerService uses processName + jobId as its map key and omits userId.
+- queryJobRecord ignores userId.
+- cancel returns jobId without a real service-side remove/cancel/readback.
+- cancelAll scans processName-prefix keys, ignores userId and does not cancel
+  host JobScheduler records.
+- scheduleJob writes the mutable map without synchronization and retains
+  original jobId in the host-scheduled JobInfo.
+- IJobServiceProxy forwards the returned ID into the host cancel method.
+- AppJobServiceDispatcher uses jobId-only callback indexing.
+These defects can cause cross-virtual-user routing/cancellation and orphaned
+host jobs. A simple key change is not enough because proxy callback parameters
+and the host scheduler identity would also need a complete reversible mapping.
+
+Governance:
+- C2 plan Addendum 9.O was committed before any Jobs source modification.
+- The normative contract requires complete owner tuple, durable collision-free
+  host-ID mapping, callback translation, exact cancellation, admission leases,
+  host readback and JOB-OWNER-01..12 synthetic acceptance.
+- Jobs source has NOT been changed in this checkpoint.
+- No real scheduled jobs or Clone data were inspected, scheduled, cancelled or
+  modified.
+
+Current deletion status:
+- Jobs hook remains NOT IMPLEMENTED / NOT VERIFIED.
+- Notification hook remains blocked by hash-only integer host identity.
+- Activity/UserSpace teardown, host metadata and shortcut invalidation remain
+  open.
+- Stage 9.44 integrated T1-T100 remains NOT RUN.
+- Stage 9.10 REV6 contractual matrix remains short of 37/37 acceptance.
+- Exact-head CI is pending retry; device/emulator/Binder/authenticator validation
+  remains NOT RUN.
+- Coordinator must continue to fail closed / PARTIAL_RETRYABLE at missing hooks.
+
+Protected boundaries:
+- Only the Engine feature branch has changed.
+- Fork main, upstream main, VeyraVault main and VeyraVault PR #4 remain
+  untouched; PR #4 remains OPEN / DRAFT / UNMERGED.
+- No signing, release, upload, deployment or Telegram action occurred.
+
+END JOBSCHEDULER OWNERSHIP AUDIT CHECKPOINT

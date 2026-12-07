@@ -7,12 +7,21 @@ import android.os.IInterface;
 import android.os.Process;
 
 import java.util.Arrays;
+import java.util.concurrent.atomic.AtomicLong;
 
 import top.niunaijun.blackbox.core.IBActivityThread;
 import top.niunaijun.blackbox.entity.AppConfig;
 import top.niunaijun.blackbox.proxy.ProxyManifest;
 
 public class ProcessRecord extends Binder {
+    private static final AtomicLong NEXT_PROCESS_INCARNATION = new AtomicLong(0L);
+
+    /**
+     * Unique in-memory generation for this ProcessRecord. It is not persisted
+     * and is never reused when the host PID is recycled.
+     */
+    public final long processIncarnationId;
+
     public final ApplicationInfo info;
     final public String processName;
     public IBActivityThread bActivityThread;
@@ -27,6 +36,11 @@ public class ProcessRecord extends Binder {
     public ConditionVariable initLock = new ConditionVariable();
 
     public ProcessRecord(ApplicationInfo info, String processName) {
+        long incarnation = NEXT_PROCESS_INCARNATION.incrementAndGet();
+        if (incarnation <= 0L) {
+            throw new IllegalStateException("Process incarnation sequence exhausted");
+        }
+        this.processIncarnationId = incarnation;
         this.info = info;
         this.processName = processName;
     }

@@ -38,6 +38,7 @@ public final class UserRegistryStore {
     private static final int MAX_ERROR_CODE_BYTES = 128;
     private static final int MAX_FAILED_COMPONENTS = 64;
     private static final int MAX_FAILED_COMPONENT_BYTES = 256;
+    private static final int MAX_FAILURE_HISTORY = 64;
 
     public static final int ADMISSION_REJECTED = 0;
     public static final int ADMISSION_RESERVED = 1;
@@ -100,10 +101,12 @@ public final class UserRegistryStore {
                             continue;
                         }
                         migrated.highWaterUserId = Math.max(migrated.highWaterUserId, id);
+                        long now = System.currentTimeMillis();
                         migrated.records.put(id, new UserRecord(
-                                id, BUserLifecycleState.ACTIVE, 0L,
-                                BUserDeletionResult.STAGE_NONE, false,
-                                null, Collections.<String>emptyList()));
+                                id, BUserLifecycleState.ACTIVE, 0L, now, now,
+                                BUserDeletionResult.STAGE_NONE, false, null,
+                                Collections.<String>emptyList(),
+                                Collections.<String>emptyList()));
                     }
                 }
                 if (discoveredDirectoryIds != null) {
@@ -157,10 +160,12 @@ public final class UserRegistryStore {
             int nextId = state.highWaterUserId + 1;
             State changed = state.copy();
             changed.highWaterUserId = nextId;
+            long now = System.currentTimeMillis();
             changed.records.put(nextId, new UserRecord(
-                    nextId, BUserLifecycleState.PROVISIONING, 0L,
-                    BUserDeletionResult.STAGE_NONE, false,
-                    null, Collections.<String>emptyList()));
+                    nextId, BUserLifecycleState.PROVISIONING, 0L, now, now,
+                    BUserDeletionResult.STAGE_NONE, false, null,
+                    Collections.<String>emptyList(),
+                    Collections.<String>emptyList()));
             commitLocked(changed);
             return nextId;
         }
@@ -191,10 +196,12 @@ public final class UserRegistryStore {
             }
             State changed = state.copy();
             changed.highWaterUserId = userId;
+            long now = System.currentTimeMillis();
             changed.records.put(userId, new UserRecord(
-                    userId, BUserLifecycleState.PROVISIONING, 0L,
-                    BUserDeletionResult.STAGE_NONE, false,
-                    null, Collections.<String>emptyList()));
+                    userId, BUserLifecycleState.PROVISIONING, 0L, now, now,
+                    BUserDeletionResult.STAGE_NONE, false, null,
+                    Collections.<String>emptyList(),
+                    Collections.<String>emptyList()));
             commitLocked(changed);
             return ADMISSION_RESERVED;
         }
@@ -294,8 +301,9 @@ public final class UserRegistryStore {
                 }
                 long operationId = changed.nextDeletionOperationId++;
                 next = new UserRecord(userId, BUserLifecycleState.DELETING,
-                        operationId, BUserDeletionResult.STAGE_IDENTITY_RESERVED,
-                        false, null, Collections.<String>emptyList());
+                        operationId, current.createdAtMillis, System.currentTimeMillis(),
+                        BUserDeletionResult.STAGE_IDENTITY_RESERVED, false, null,
+                        Collections.<String>emptyList(), current.failureHistory);
             } else {
                 // Retry the same durable operation while preserving its prior
                 // failure details and the highest completed stage.
@@ -350,10 +358,22 @@ public final class UserRegistryStore {
                 return false;
             }
             State changed = state.copy();
+            List<String> history = new ArrayList<>(current.failureHistory);
+            if (failedComponents.isEmpty()) {
+                history.add(errorCode);
+            } else {
+                for (String component : failedComponents) {
+                    history.add(formatFailureHistoryEntry(errorCode, component));
+                }
+            }
+            while (history.size() > MAX_FAILURE_HISTORY) {
+                history.remove(0);
+            }
             changed.records.put(userId, new UserRecord(userId,
                     BUserLifecycleState.DELETE_FAILED_RETRYABLE, operationId,
+                    current.createdAtMillis, System.currentTimeMillis(),
                     completedStage, true, errorCode,
-                    immutableStringCopy(failedComponents)));
+                    immutableStringCopy(failedComponents), history));
             commitLocked(changed);
             return true;
         }
@@ -377,8 +397,9 @@ public final class UserRegistryStore {
             State changed = state.copy();
             changed.records.put(userId, new UserRecord(userId,
                     BUserLifecycleState.DELETED, operationId,
-                    BUserDeletionResult.STAGE_VERIFIED, false,
-                    null, Collections.<String>emptyList()));
+                    current.createdAtMillis, System.currentTimeMillis(),
+                    BUserDeletionResult.STAGE_VERIFIED, false, null,
+                    Collections.<String>emptyList(), current.failureHistory));
             commitLocked(changed);
             return true;
         }
@@ -428,12 +449,19 @@ public final class UserRegistryStore {
             payload.writeInt(record.userId);
             payload.writeInt(record.lifecycleCode);
             payload.writeLong(record.operationId);
+            payload.writeLong(record.createdAtMillis);
+            payload.writeLong(record.updatedAtMillis);
             payload.writeInt(record.completedStage);
             payload.writeInt(record.retryable ? 1 : 0);
             writeBoundedString(payload, record.errorCode, MAX_ERROR_CODE_BYTES, true);
             payload.writeInt(record.failedComponents.size());
             for (String component : record.failedComponents) {
                 writeBoundedString(payload, component,
+                        MAX_FAILED_COMPONENT_BYTES, false);
+            }
+            payload.writeInt(record.failureHistory.size());
+            for (String failure : record.failureHistory) {
+                writeBoundedString(payload, failure,
                         MAX_FAILED_COMPONENT_BYTES, false);
             }
         }
@@ -497,6 +525,8 @@ public final class UserRegistryStore {
             int userId = payload.readInt();
             int lifecycleCode = payload.readInt();
             long operationId = payload.readLong();
+            long createdAtMillis = payload.readLong();
+            long updatedAtMillis = payload.readLong();
             int completedStage = payload.readInt();
             int retryFlag = payload.readInt();
             if (retryFlag != 0 && retryFlag != 1) {
@@ -512,9 +542,18 @@ public final class UserRegistryStore {
                 failed.add(readBoundedString(payload,
                         MAX_FAILED_COMPONENT_BYTES, false));
             }
+            int historyCount = payload.readInt();
+            if (historyCount < 0 || historyCount > MAX_FAILURE_HISTORY) {
+                throw new IOException("invalid failure history count");
+            }
+            List<String> history = new ArrayList<>();
+            for (int j = 0; j < historyCount; j++) {
+                history.add(readBoundedString(payload,
+                        MAX_FAILED_COMPONENT_BYTES, false));
+            }
             UserRecord record = new UserRecord(userId, lifecycleCode,
-                    operationId, completedStage, retryFlag == 1,
-                    errorCode, failed);
+                    operationId, createdAtMillis, updatedAtMillis,
+                    completedStage, retryFlag == 1, errorCode, failed, history);
             if (state.records.put(userId, record) != null) {
                 throw new IOException("duplicate user registry ID: " + userId);
             }
@@ -549,6 +588,7 @@ public final class UserRegistryStore {
                 throw new IOException("unknown user lifecycle code: " + code);
             }
             if (record.operationId < 0L
+                    || record.createdAtMillis < 0L || record.updatedAtMillis < 0L
                     || record.completedStage < BUserDeletionResult.STAGE_NONE
                     || record.completedStage > BUserDeletionResult.STAGE_VERIFIED) {
                 throw new IOException("invalid user registry operation metadata");
@@ -563,6 +603,14 @@ public final class UserRegistryStore {
             } else if (record.operationId < 1L) {
                 throw new IOException("deletion record is missing operation ID");
             }
+            if (record.lifecycleCode == BUserLifecycleState.DELETING && record.retryable) {
+                throw new IOException("DELETING record cannot be marked retryable");
+            }
+            if (record.lifecycleCode == BUserLifecycleState.DELETE_FAILED_RETRYABLE
+                    && (!record.retryable || record.errorCode == null
+                    || record.errorCode.isEmpty())) {
+                throw new IOException("retryable deletion record is missing failure details");
+            }
             if (record.lifecycleCode == BUserLifecycleState.DELETED
                     && (record.completedStage != BUserDeletionResult.STAGE_VERIFIED
                     || record.retryable)) {
@@ -570,6 +618,7 @@ public final class UserRegistryStore {
             }
             validateBoundedString(record.errorCode, MAX_ERROR_CODE_BYTES, true);
             validateFailedComponents(record.failedComponents);
+            validateFailureHistory(record.failureHistory);
         }
     }
 
@@ -624,6 +673,35 @@ public final class UserRegistryStore {
         for (String value : values) {
             validateBoundedString(value, MAX_FAILED_COMPONENT_BYTES, false);
         }
+    }
+
+    private static void validateFailureHistory(List<String> values) throws IOException {
+        if (values == null || values.size() > MAX_FAILURE_HISTORY) {
+            throw new IOException("invalid failure history");
+        }
+        for (String value : values) {
+            validateBoundedString(value, MAX_FAILED_COMPONENT_BYTES, false);
+        }
+    }
+
+    private static String formatFailureHistoryEntry(String errorCode, String component) {
+        String prefix = errorCode + "|";
+        int used = prefix.getBytes(StandardCharsets.UTF_8).length;
+        int budget = MAX_FAILED_COMPONENT_BYTES - used;
+        StringBuilder result = new StringBuilder(prefix);
+        int written = 0;
+        for (int offset = 0; offset < component.length();) {
+            int codePoint = component.codePointAt(offset);
+            String part = new String(Character.toChars(codePoint));
+            int bytes = part.getBytes(StandardCharsets.UTF_8).length;
+            if (written + bytes > budget) {
+                break;
+            }
+            result.append(part);
+            written += bytes;
+            offset += Character.charCount(codePoint);
+        }
+        return result.toString();
     }
 
     private static List<String> immutableStringCopy(List<String> values) {
@@ -701,31 +779,40 @@ public final class UserRegistryStore {
         final int userId;
         final int lifecycleCode;
         final long operationId;
+        final long createdAtMillis;
+        final long updatedAtMillis;
         final int completedStage;
         final boolean retryable;
         final String errorCode;
         final List<String> failedComponents;
+        final List<String> failureHistory;
 
         UserRecord(int userId, int lifecycleCode, long operationId,
+                   long createdAtMillis, long updatedAtMillis,
                    int completedStage, boolean retryable, String errorCode,
-                   List<String> failedComponents) {
+                   List<String> failedComponents, List<String> failureHistory) {
             this.userId = userId;
             this.lifecycleCode = lifecycleCode;
             this.operationId = operationId;
+            this.createdAtMillis = createdAtMillis;
+            this.updatedAtMillis = updatedAtMillis;
             this.completedStage = completedStage;
             this.retryable = retryable;
             this.errorCode = errorCode;
             this.failedComponents = immutableStringCopy(failedComponents);
+            this.failureHistory = immutableStringCopy(failureHistory);
         }
 
         UserRecord withLifecycle(int code) {
-            return new UserRecord(userId, code, operationId, completedStage,
-                    false, errorCode, failedComponents);
+            return new UserRecord(userId, code, operationId, createdAtMillis,
+                    System.currentTimeMillis(), completedStage, false,
+                    errorCode, failedComponents, failureHistory);
         }
 
         UserRecord withProgress(int stage) {
-            return new UserRecord(userId, lifecycleCode, operationId, stage,
-                    retryable, errorCode, failedComponents);
+            return new UserRecord(userId, lifecycleCode, operationId,
+                    createdAtMillis, System.currentTimeMillis(), stage,
+                    retryable, errorCode, failedComponents, failureHistory);
         }
     }
 
@@ -733,19 +820,25 @@ public final class UserRegistryStore {
         public final int userId;
         public final int lifecycleCode;
         public final long operationId;
+        public final long createdAtMillis;
+        public final long updatedAtMillis;
         public final int completedStage;
         public final boolean retryable;
         public final String errorCode;
         public final List<String> failedComponents;
+        public final List<String> failureHistory;
 
         UserRecordSnapshot(UserRecord record) {
             userId = record.userId;
             lifecycleCode = record.lifecycleCode;
             operationId = record.operationId;
+            createdAtMillis = record.createdAtMillis;
+            updatedAtMillis = record.updatedAtMillis;
             completedStage = record.completedStage;
             retryable = record.retryable;
             errorCode = record.errorCode;
             failedComponents = immutableStringCopy(record.failedComponents);
+            failureHistory = immutableStringCopy(record.failureHistory);
         }
     }
 

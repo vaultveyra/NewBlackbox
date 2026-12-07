@@ -1574,3 +1574,91 @@ Governance:
   allocator or native Job callsite was changed.
 
 END JOB HOST-NAMESPACE / LOCK-ORDER CHECKPOINT
+
+
+======================================================================
+42. JOB OWNER LEDGER STORE-ONLY IMPLEMENTATION — EXACT-HEAD CI SUCCESS
+Date: 2026-12-07
+
+Exact tested source commit:
+537626b11c16683dd4d44631b4e0a33e2900611e
+
+Changed production source:
+- Bcore/src/main/java/top/niunaijun/blackbox/core/env/BEnvironment.java
+  (8-line path accessor for job-owner-registry.bin).
+- Bcore/src/main/java/top/niunaijun/blackbox/core/system/am/JobOwnerStore.java
+  (new versioned AtomicFile owner ledger).
+
+Changed test source:
+- Bcore/src/test/java/top/niunaijun/blackbox/core/system/am/JobOwnerStoreTest.java
+  (11 synthetic Robolectric @Test methods).
+
+The source diff from the prior ACC-DEL-11 test head
+4240cc9a4a55521d934f762e86e4b9ce5ce50aba contains only those two production
+files and the new test file; the remaining compare paths are documentation.
+
+Store implementation:
+- Exact key (virtualUserId, packageName, processName, originalJobId).
+- Durable unique hostJobId, proxyBpid, slotLeaseGeneration and RESERVED /
+  ACTIVE / CANCEL_PENDING lifecycle state.
+- Same process owner may share one bpid + generation across multiple jobs.
+- A different process owner cannot claim that bpid; a slot is freed only after
+  all of its entries are removed with caller-supplied host absence proof.
+- Host IDs are allocated from the configured non-hash high range and skip the
+  externally supplied host JobScheduler pending-ID snapshot.
+- Versioned file with CRC32, size/string/record bounds, duplicate identity
+  checks, strict state validation, AtomicFile writes and independent readback.
+- Store has injected Storage for deterministic fault tests.
+- Storage file is separate from accounts.conf, account-scopes.bin,
+  user-registry.bin and per-user app data.
+
+CI:
+- Run ID: 47899419978
+- Run number: 147
+- Attempt: 1
+- Job ID: 146910816095
+- Job conclusion: SUCCESS
+- Gradle result: BUILD SUCCESSFUL in 2m 27s.
+- Exact successful tasks:
+  :Bcore:testDebugUnitTest
+  :app:testDebugUnitTest
+  :Bcore:assembleDebug
+  :app:assembleDebug
+  :app:assembleDebugAndroidTest
+  :black-reflection:assemble
+  :compiler:assemble
+- Generated/worktree cleanliness assertion: SUCCESS.
+- No test result artifact was uploaded; do not claim exact executed method counts
+  from this workflow.
+
+Store acceptance disposition:
+- Cross-user owner-ID separation, bpid collision rejection, same-owner slot
+  generation reuse, final verified slot release, external occupied-ID skip,
+  state transition guards, atomic-write fault preservation, readback failure,
+  exact-user absence-gated purge, sibling preservation, idempotent retry,
+  restart serialization, CRC/header/version/truncation/state validation,
+  duplicate logical-owner rejection and common invalid-input checks have
+  synthetic source assertions.
+- Two remaining store-only assertions: corrupt persisted duplicate host ID
+  (JOB-STORE-06) and explicit max-length / generation-exhaustion bounds
+  (JOB-STORE-12). They are not marked PASS.
+- This green checkpoint verifies the store-only increment, not a live
+  JobScheduler route or Stage 9.44 C2.3 Jobs cleanup.
+
+Not implemented / not verified:
+- JobOwnerStore is not loaded by BJobManagerService.systemReady() and is not
+  wired to scheduling/cancel paths.
+- No global host JobScheduler ID-range enforcement or native-host callsite
+  audit yet.
+- No ProcessManager reserved-bpid snapshot integration.
+- No callback hostJobId reverse lookup / cold :pN process bootstrap.
+- No exact host schedule/cancel readback or exact-user Jobs deletion hook.
+- No Stage 9.44 T1-T100 integrated test or device JobScheduler execution.
+
+Preservation:
+- accounts.conf and real AccountManager data remain untouched.
+- No real host Job, virtual Job, Clone process or device-private data was
+  accessed or changed.
+- No signing, release, upload, deployment or Telegram step ran.
+
+END JOB OWNER LEDGER STORE GREEN CHECKPOINT

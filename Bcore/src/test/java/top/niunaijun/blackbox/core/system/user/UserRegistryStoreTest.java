@@ -181,8 +181,7 @@ public class UserRegistryStoreTest {
         assertTrue(store.updateDeletionProgress(4, started.operationId,
                 BUserDeletionResult.STAGE_PROCESSES_STOPPED));
         assertFalse(store.updateDeletionProgress(4, started.operationId,
-                BUserDeletionResult.STAGE_RUNTIME_STOPPED == 2
-                        ? BUserDeletionResult.STAGE_NONE : BUserDeletionResult.STAGE_IDENTITY_RESERVED));
+                BUserDeletionResult.STAGE_IDENTITY_RESERVED));
         assertFalse(store.markDeletedAfterVerification(4, started.operationId));
         assertTrue(store.markDeletionRetryable(4, started.operationId,
                 BUserDeletionResult.STAGE_PROCESSES_STOPPED,

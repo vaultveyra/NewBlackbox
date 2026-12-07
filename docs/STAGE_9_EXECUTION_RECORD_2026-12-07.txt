@@ -368,3 +368,19 @@ Phase A status:
 - Current comparison before this documentation append: 72 commits ahead, 0 behind. These are isolated branch commits only.
 - PR #4 remains OPEN / DRAFT / UNMERGED at head deaa915b252468e37f8cd5461fae85d29f48bbd7.
 - Fork main, upstream, VeyraVault main and PR #4 remain untouched.
+
+
+18. STAGE 9.10 PHASE A IMPLEMENTATION FREEZE — ADDENDUM REV1
+- Contract freeze document added:
+  docs/STAGE_9_10_PHASE_A_IMPLEMENTATION_FREEZE_ADDENDUM_REV1_2026-12-07.txt
+- Commit: 8f3339c929140d4fdebcaccb58c5aae4558c5ff6
+- Frozen choices: immutable ProcessCallerSnapshot; mPidsSelfLocked as the
+  sole PID-registry snapshot lock; writer nesting order
+  mProcessLock -> mPidsSelfLocked only; immutable AccountScope; durable
+  AccountScopeKey=(virtualPackageName,virtualUserId); separate
+  account-scopes.bin VVAS v1 composite store; scope-preserving Session
+  callbacks; symmetric TokenCache predicates; fail-closed unsupported methods.
+- Phase A contract: FROZEN for implementation under that addendum.
+- AccountManager / ProcessManager source changes: NOT YET STARTED at this
+  documentation commit.
+- Stage 9.10 required tests: 0 / 37 executed.

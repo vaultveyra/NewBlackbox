@@ -1883,9 +1883,12 @@ Disposition:
   ProcessManager, proxy callback or deletion-hook code changed.
 - No real Host or virtual Job, Clone, account/session/token data, or
   device-private state was queried or changed.
-- Extended 18-test JobOwnerStore source suite remains PENDING exact-head CI.
-- The last exact-green Store source checkpoint remains
-  537626b11c16683dd4d44631b4e0a33e2900611e / run 47899419978.
+- At the time section 47 was recorded, the extended 18-test Store suite
+  remained PENDING exact-head CI and 537626b... was the last green source
+  checkpoint. This historical status was superseded by section 48: exact
+  source SHA 37668370612e5505a8b90a7973f70cb6fd8ea3bf passed run 47903281488,
+  attempt 2, including both JVM unit-test tasks, all configured Debug assembly
+  tasks and the clean-worktree assertion.
 - Stage 9.44 C2.3 Jobs teardown remains NOT IMPLEMENTED / NOT VERIFIED.
 
 END JOB OWNER STORE PROCESS-BOUNDARY AUDIT

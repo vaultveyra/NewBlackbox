@@ -922,3 +922,97 @@ Acceptance:
 - No thread may join another thread's lease by numeric userId alone.
 
 END RE-ENTRANT IN-FLIGHT LEASE OWNERSHIP
+
+
+----------------------------------------------------------------------
+9.O JOBSCHEDULER VIRTUAL-USER OWNERSHIP / CANCELLATION BARRIER
+----------------------------------------------------------------------
+
+Source-audited JobManager defects (read-only audit on the isolated branch):
+- BJobManagerService stores records under processName + "_" + jobId. The
+  virtual user ID is absent from the key.
+- queryJobRecord(processName, jobId, userId) ignores userId and can return a
+  record belonging to another virtual user.
+- cancel(processName, jobId, userId) returns the caller's jobId without
+  removing an exact scoped record or proving that the host JobScheduler job
+  was cancelled.
+- cancelAll(processName, userId) iterates by processName prefix only; it ignores
+  userId, does not remove records and does not invoke host cancellation.
+- scheduleJob publishes into a mutable HashMap without synchronization and
+  rewrites the host service component while retaining the original jobId.
+- IJobServiceProxy.Cancel forwards the service return value as the host ID to
+  IJobScheduler.cancel; because the current service returns the same ID, this
+  does not establish exact ownership or cancellation.
+- AppJobServiceDispatcher also indexes live JobRecord objects by jobId only.
+  Its callback receives the host JobParameters jobId and queries by process
+  name/jobId; any host-ID remapping therefore requires a complete reverse
+  mapping and original-ID translation, not a local map-key change.
+
+Normative rule before implementation:
+1. Treat the owner key as the complete immutable tuple
+   (virtualUserId, virtualPackageName, processName, originalJobId,
+   processIncarnation). Process incarnation must be validated or otherwise
+   invalidated on process death/restart; a package/process name alone is not
+   sufficient to prove current ownership.
+2. Do not rely on originalJobId alone as the host JobScheduler ID. The host
+   scheduler is shared under the host application's UID, so distinct virtual
+   users/processes may request the same original integer. Any host-ID allocation
+   must be collision-free for all live persisted assignments, bounded to the
+   Android API's supported integer range, restart-safe, and independently
+   recoverable. A 32-bit hash is not an ownership proof.
+3. If host IDs are remapped, preserve both directions:
+   exact owner tuple -> host ID and host ID -> exact owner tuple. Persist the
+   mapping before publishing the host schedule, roll back on failed schedule,
+   and verify host schedule/query readback before reporting success.
+4. ProxyJobService callbacks must resolve the exact host ID to the original
+   owner tuple, validate the active virtual user and process incarnation, and
+   translate JobParameters so the virtual JobService sees the original job ID.
+   The dispatcher must not route a callback using a processName/jobId pair
+   without user/incarnation identity.
+5. cancel() must cancel the exact host ID only after owner validation, remove
+   only the exact persisted/live mapping after host cancellation is confirmed,
+   and return a truthful result. A failure or ambiguous mapping is retryable;
+   never return success-shaped data when cancellation was not proven.
+6. cancelAll() must snapshot only exact target-user owner tuples for the
+   requested package/process, cancel each corresponding host job, verify
+   absence through the host JobScheduler where supported, then purge only those
+   exact mappings. It must not use a processName prefix as its ownership test.
+7. All schedule/enqueue/cancel/cancelAll and callback publication paths must
+   participate in the target user's admission lease. The deletion hook closes
+   admission and drains admitted operations before the DELETING transition and
+   before exact-user JobManager purge.
+8. Host API capability/readback limits must be explicit. If the platform cannot
+   independently prove the target host job is absent, keep the deletion result
+   PARTIAL_RETRYABLE; do not infer success from in-memory map absence.
+9. Do not add a new public AIDL contract unless required by the approved phase
+   boundary. Preserve existing JobScheduler caller API and fail closed for
+   unsupported or stale operations.
+
+Required synthetic acceptance:
+- JOB-OWNER-01: same processName/originalJobId under U and V cannot collide.
+- JOB-OWNER-02: same originalJobId across packages/processes cannot collide.
+- JOB-OWNER-03: concurrent scheduling produces unique durable host IDs.
+- JOB-OWNER-04: restart recovers both mapping directions without cross-user
+  reassignment.
+- JOB-OWNER-05: failed persistence/schedule rolls back without orphaning or
+  stealing another owner's host ID.
+- JOB-OWNER-06: callback for U cannot dispatch to V, including delayed callback
+  after process-incarnation change.
+- JOB-OWNER-07: cancel and cancelAll affect only exact target owner tuples.
+- JOB-OWNER-08: failed host cancellation/readback leaves a retryable record.
+- JOB-OWNER-09: sibling-user jobs remain scheduled and dispatchable during
+  target-user deletion.
+- JOB-OWNER-10: admission close waits for already-admitted schedule/callback
+  work; fresh work is rejected after close.
+- JOB-OWNER-11: exact-user purge is idempotent and preserves sibling mappings.
+- JOB-OWNER-12: no false success when host readback is unavailable or ambiguous.
+
+Disposition:
+- Current JobManager teardown hook: NOT IMPLEMENTED / NOT VERIFIED.
+- The Stage 9.44 coordinator must not advance past the missing Jobs hook or
+  claim subsystem purge success until JOB-OWNER-01..12 and independent host
+  readback requirements are satisfied on the exact branch head.
+- Synthetic-only tests are required; do not schedule/cancel real user jobs as
+  part of this audit.
+
+END JOBSCHEDULER OWNER / CANCELLATION BARRIER

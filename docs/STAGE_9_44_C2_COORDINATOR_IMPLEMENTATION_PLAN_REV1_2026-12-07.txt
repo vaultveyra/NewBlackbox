@@ -228,3 +228,40 @@ VERIFIED-before-DELETED window still require a dedicated explicit test and
 correction (tracked in the next source slice).
 
 END C2.2 CHECKPOINT
+
+
+======================================================================
+7. CRASH-RECOVERY / PROCESS-ADMISSION CORRECTION — VERIFIED 2026-12-07
+======================================================================
+Exact source head: d2b7ad6fbd6954597805de4137bf63eee31fe066
+CI run 47858906517 / job 146767334764 — SUCCESS.
+Gradle: BUILD SUCCESSFUL in 3m 42s; 130 actionable tasks.
+Test inventory: 61 @Test methods across 9 files; Bcore 57, App 4.
+
+The coordinator's VERIFIED-before-DELETED crash window is now recoverable:
+retry at STAGE_VERIFIED repeats independent readback and writes the terminal
+tombstone only; it does not replay cleanup. Failed verification at this point
+fails closed without regressing the durable stage. Two synthetic tests cover
+these cases.
+
+Process admission revalidates lifecycle under mProcessLock. The process stop
+hook keeps target ProcessRecords until the exact host PID/Binder endpoint is
+proven gone; a timeout keeps enough identity for a later retry.
+
+C2.3 remains unimplemented/untested as a complete stage. Exact blockers:
+- UserSpace, ActivityStack and ActiveServices must drain/stop by exact user and
+  prevent get-or-create/late callback resurrection.
+- Jobs must be keyed by exact user/package/process/job identity and cancel
+  actual host JobScheduler jobs. Current cancel/cancelAll are placeholders.
+- Location listener tasks must be cancellable/interruptible and configuration
+  removal must be result-bearing, atomic, and preserve mGlobalConfig/siblings.
+- AccountManager deletion must purge only exact composite scopes, sessions and
+  TokenCache for target user, with operation admission/drain; accounts.conf is
+  forbidden and remains outside scope.
+- Notification removal must cover all packages in the target user only.
+- Host Remark/AppList keys and shortcut identity invalidation require a
+  reviewed Engine-to-host integration boundary; PR #4 remains untouched.
+
+Do not mark a C2.3 stage complete based on map removal alone. No SUCCESS until
+each hook has independent postcondition readback.
+END UPDATE

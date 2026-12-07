@@ -19,6 +19,7 @@ import java.util.Set;
 
 import top.niunaijun.blackbox.core.env.BEnvironment;
 import top.niunaijun.blackbox.core.system.ISystemService;
+import top.niunaijun.blackbox.core.system.location.BLocationManagerService;
 import top.niunaijun.blackbox.core.system.BProcessManagerService;
 import top.niunaijun.blackbox.core.system.pm.BPackageManagerService;
 import top.niunaijun.blackbox.utils.CloseUtils;
@@ -34,6 +35,8 @@ public class BUserManagerService extends IBUserManagerService.Stub implements IS
     // Serializes user.conf snapshots and registry state transitions. It is
     // never acquired while holding mUserLock or mUsers.
     private final Object mUserOperationLock = new Object();
+    // Serializes new per-user operations against the ACTIVE -> DELETING gate.
+    private final Object mLifecycleAdmissionLock = new Object();
     private volatile UserRegistryStore mRegistry;
     private volatile boolean mRegistryReady;
     private volatile BUserDeletionCoordinator mDeletionCoordinator;
@@ -234,6 +237,7 @@ public class BUserManagerService extends IBUserManagerService.Stub implements IS
             throw new RemoteException("Deletion coordinator is not ready");
         }
         synchronized (mUserOperationLock) {
+            synchronized (mLifecycleAdmissionLock) {
             try {
                 return coordinator.deleteUser(userId);
             } catch (IOException e) {
@@ -242,6 +246,7 @@ public class BUserManagerService extends IBUserManagerService.Stub implements IS
                         "Virtual-user deletion outcome is not safely committed");
                 remote.initCause(e);
                 throw remote;
+            }
             }
         }
     }
@@ -293,9 +298,17 @@ public class BUserManagerService extends IBUserManagerService.Stub implements IS
                     return BProcessManagerService.get().killUserProcessesAndWait(userId, 5000L)
                             ? null : "PROCESS_STOP_NOT_VERIFIED";
                 }
-                // Activity/ActiveServices, Jobs, Location, AccountManager,
-                // notifications, host metadata and shortcut hooks are added
-                // in the following C2.3 source slices. Never skip them.
+                if (stage == BUserDeletionResult.STAGE_SUBSYSTEMS_PURGED) {
+                    if (!BLocationManagerService.get().removeUserForDeletion(userId, 5000L)) {
+                        return "LOCATION_PURGE_NOT_VERIFIED";
+                    }
+                    // AccountManager and notification hooks are still pending.
+                    // Keep the stage retryable and never advance on location-only
+                    // completion.
+                    return "SUBSYSTEM_HOOKS_PENDING";
+                }
+                // Activity/ActiveServices, Jobs, AccountManager, notifications,
+                // host metadata and shortcut hooks are still required.
                 return "STAGE_HOOK_NOT_IMPLEMENTED";
             }
 
@@ -305,6 +318,28 @@ public class BUserManagerService extends IBUserManagerService.Stub implements IS
                 return false;
             }
         });
+    }
+
+    public interface ActiveUserOperation<T> {
+        T run() throws Exception;
+    }
+
+    /**
+     * Runs one short user-scoped operation while serialized against deletion
+     * admission. Long-running listener workers must use read-only exists()
+     * checks instead of acquiring this gate, so deletion can drain them.
+     */
+    public <T> T withActiveUser(int userId, ActiveUserOperation<T> operation)
+            throws Exception {
+        if (operation == null) {
+            throw new IllegalArgumentException("active-user operation is null");
+        }
+        synchronized (mLifecycleAdmissionLock) {
+            if (!isRegistryReady() || !isRegistryActive(userId)) {
+                throw new SecurityException("Virtual user is not ACTIVE: " + userId);
+            }
+            return operation.run();
+        }
     }
 
     private boolean isRegistryReady() {

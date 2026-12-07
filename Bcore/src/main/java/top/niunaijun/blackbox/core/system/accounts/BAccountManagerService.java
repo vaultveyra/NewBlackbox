@@ -53,6 +53,7 @@ import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import black.com.android.internal.BRRstyleable;
 import black.com.android.internal.RstyleableStatic;
@@ -1329,6 +1330,11 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
 
         @Override
         public void onResult(Bundle result) {
+            if (!isScopeCurrent()) {
+                onError(AccountManager.ERROR_CODE_REMOTE_EXCEPTION,
+                        "AccountScope is stale or no longer ACTIVE");
+                return;
+            }
             mNumResults++;
             if (result == null) {
                 onError(AccountManager.ERROR_CODE_INVALID_RESPONSE, "null bundle");
@@ -1468,20 +1474,31 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
 
         private final boolean mStripAuthTokenFromResult;
         protected final BUserAccounts mAccounts;
+        protected final AccountScope mScope;
+        private final AtomicBoolean mTerminal = new AtomicBoolean(false);
 
-        public Session(BUserAccounts accounts, IAccountManagerResponse response, String accountType,
-                       boolean expectActivityLaunch, boolean stripAuthTokenFromResult, String accountName,
-                       boolean authDetailsRequired) {
-            this(accounts, response, accountType, expectActivityLaunch, stripAuthTokenFromResult,
-                    accountName, authDetailsRequired, false );
+        public Session(AccountScope scope, BUserAccounts accounts,
+                       IAccountManagerResponse response, String accountType,
+                       boolean expectActivityLaunch, boolean stripAuthTokenFromResult,
+                       String accountName, boolean authDetailsRequired) {
+            this(scope, accounts, response, accountType, expectActivityLaunch,
+                    stripAuthTokenFromResult, accountName, authDetailsRequired, false);
         }
 
-        public Session(BUserAccounts accounts, IAccountManagerResponse response, String accountType,
-                       boolean expectActivityLaunch, boolean stripAuthTokenFromResult, String accountName,
-                       boolean authDetailsRequired, boolean updateLastAuthenticatedTime) {
+        public Session(AccountScope scope, BUserAccounts accounts,
+                       IAccountManagerResponse response, String accountType,
+                       boolean expectActivityLaunch, boolean stripAuthTokenFromResult,
+                       String accountName, boolean authDetailsRequired,
+                       boolean updateLastAuthenticatedTime) {
             super();
-            
+            if (scope == null || !AccountScopeResolver.isCurrent(scope)) {
+                throw new SecurityException("Cannot create Session for a stale AccountScope");
+            }
+            if (accounts == null || accounts.userId != scope.key.virtualUserId) {
+                throw new SecurityException("Session account bucket does not match AccountScope");
+            }
             if (accountType == null) throw new IllegalArgumentException("accountType is null");
+            mScope = scope;
             mAccounts = accounts;
             mStripAuthTokenFromResult = stripAuthTokenFromResult;
             mResponse = response;
@@ -1497,7 +1514,7 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
             }
             if (response != null) {
                 try {
-                    response.asBinder().linkToDeath(this, 0 );
+                    response.asBinder().linkToDeath(this, 0);
                 } catch (RemoteException e) {
                     mResponse = null;
                     binderDied();
@@ -1505,7 +1522,14 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
             }
         }
 
+        protected boolean isScopeCurrent() {
+            return AccountScopeResolver.isCurrent(mScope);
+        }
+
         IAccountManagerResponse getResponseAndClose() {
+            if (!mTerminal.compareAndSet(false, true)) {
+                return null;
+            }
             if (mResponse == null) {
                 
                 return null;
@@ -1598,6 +1622,11 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
 
         @Override
         public void onServiceConnected(ComponentName name, IBinder service) {
+            if (!isScopeCurrent()) {
+                onError(AccountManager.ERROR_CODE_REMOTE_EXCEPTION,
+                        "AccountScope expired before authenticator connection");
+                return;
+            }
             mAuthenticator = IAccountAuthenticator.Stub.asInterface(service);
             try {
                 run();
@@ -1657,7 +1686,8 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
                 boolean needUpdate = mUpdateLastAuthenticatedTime
                         && (isSuccessfulConfirmCreds || isSuccessfulUpdateCredsOrAddAccount);
                 if (needUpdate || mAuthDetailsRequired) {
-                    boolean accountPresent = isAccountPresentForCaller(mAccountName, mAccountType, mAccounts.userId);
+                    boolean accountPresent = isAccountPresentInScope(
+                            mScope, mAccountName, mAccountType);
                     if (needUpdate && accountPresent) {
                         updateLastAuthenticatedTime(mAccounts, new Account(mAccountName, mAccountType));
                     }
@@ -1765,6 +1795,9 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
 
         
         private boolean bindToAuthenticator(String authenticatorType) {
+            if (!isScopeCurrent()) {
+                return false;
+            }
             AuthenticatorInfo authenticatorInfo = mAuthenticatorCache.authenticators.get(authenticatorType);
             if (authenticatorInfo == null) {
                 if (Log.isLoggable(TAG, Log.VERBOSE)) {

@@ -449,3 +449,30 @@ At minimum test that:
 - drain timeout reopens ACTIVE admission and performs no journal/destructive work.
 
 END PER-USER LEASE REFINEMENT
+
+
+----------------------------------------------------------------------
+9.H PERSISTENCE PUBLICATION REFINEMENT — CANDIDATE THEN PUBLISH
+----------------------------------------------------------------------
+Config mutations must not be visible to readers before AtomicFile commit:
+- Under the config snapshot lock, clone the current global and per-user config
+  into a detached ConfigState candidate.
+- Apply the requested mutation only to the candidate; marshal it and release
+  all config locks before persistence I/O.
+- Serialize writers with the config-write lock so an older snapshot cannot
+  overwrite a newer successful commit.
+- If serialization or AtomicFile write fails, discard the candidate. The
+  in-memory state remains byte/field-equivalent to the prior published state;
+  no reader may observe an uncommitted user/global mutation.
+- After AtomicFile reports success, publish the candidate under the config
+  lock. For exact-user deletion, independently reopen and decode the persisted
+  file and prove the target user bucket is absent before returning hook success.
+- Sibling buckets and mGlobalConfig are cloned and published as part of the
+  same candidate, preserving their exact Parcelable fields.
+- A post-write readback failure remains a retryable deletion result; it never
+  advances the coordinator journal.
+
+Tests must inject write failure and confirm the candidate was never published,
+then retry successfully and verify target absence plus sibling/global retention.
+
+END CANDIDATE-PUBLISH REFINEMENT

@@ -260,6 +260,19 @@ public final class UserRegistryStore {
         }
     }
 
+    /**
+     * Re-reads the durable registry before an admission-recovery decision.
+     * Cached lifecycle state is insufficient after a journal I/O exception.
+     */
+    public boolean isUserActiveFromStorage(int userId) throws IOException {
+        synchronized (mLock) {
+            State persisted = refreshLocked();
+            UserRecord record = persisted.records.get(userId);
+            return record != null
+                    && record.lifecycleCode == BUserLifecycleState.ACTIVE;
+        }
+    }
+
     public int getHighWaterUserId() throws IOException {
         synchronized (mLock) {
             return cachedStateLocked().highWaterUserId;

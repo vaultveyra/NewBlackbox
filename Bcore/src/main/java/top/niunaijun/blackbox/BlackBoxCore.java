@@ -1200,6 +1200,10 @@ public class BlackBoxCore extends ClientConfiguration {
         return BUserManager.get().createUser(userId);
     }
 
+    public BUserInfo createUserWithNextId() {
+        return BUserManager.get().createUserWithNextId();
+    }
+
     public void deleteUser(int userId) {
         BUserManager.get().deleteUser(userId);
     }

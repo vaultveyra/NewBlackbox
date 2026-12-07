@@ -128,6 +128,53 @@ public final class CompositeAccountStore {
         }
     }
 
+    /**
+     * Atomically removes every package scope belonging to one exact virtual
+     * user. Sibling users are retained. The committed bytes are independently
+     * read back and decoded before success is reported.
+     *
+     * @return number of composite package scopes removed
+     */
+    public int removeUser(int virtualUserId) throws IOException {
+        if (virtualUserId < 0) {
+            throw new IllegalArgumentException("virtualUserId must be non-negative");
+        }
+        synchronized (mLock) {
+            byte[] current = mStorage.read(mFile);
+            if (current == null) {
+                return 0;
+            }
+            Map<AccountScopeKey, BUserAccounts> accounts = decode(current);
+            Map<AccountScopeKey, BUserAccounts> retained = new LinkedHashMap<>();
+            int removed = 0;
+            for (Map.Entry<AccountScopeKey, BUserAccounts> entry : accounts.entrySet()) {
+                if (entry.getKey().virtualUserId == virtualUserId) {
+                    removed++;
+                } else {
+                    retained.put(entry.getKey(), entry.getValue());
+                }
+            }
+            if (removed == 0) {
+                return 0;
+            }
+
+            byte[] committed = encode(retained);
+            mStorage.writeAtomically(mFile, committed);
+
+            byte[] readback = mStorage.read(mFile);
+            if (readback == null || !java.util.Arrays.equals(committed, readback)) {
+                throw new IOException("composite user-scope purge readback mismatch");
+            }
+            Map<AccountScopeKey, BUserAccounts> verified = decode(readback);
+            for (AccountScopeKey key : verified.keySet()) {
+                if (key.virtualUserId == virtualUserId) {
+                    throw new IOException("target virtual user remains in composite store");
+                }
+            }
+            return removed;
+        }
+    }
+
     public boolean exists(AccountScopeKey key) throws IOException {
         if (key == null) {
             return false;

@@ -421,7 +421,7 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
             boolean changed = false;
             for (BAccount account : accounts.accounts) {
                 if (account.account.type.equals(accountType)) {
-                    account.accountUserData.values().remove(authToken);
+                    account.authTokens.values().remove(authToken);
                     changed = true;
                 }
             }
@@ -434,7 +434,12 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
             Iterator<TokenCache> iterator = mTokenCaches.iterator();
             while (iterator.hasNext()) {
                 TokenCache next = iterator.next();
-                if (next.account.type.equals(accountType) && next.userId == userId && next.authToken.equals(authToken)) {
+                if (next != null
+                        && scope.key.virtualPackageName.equals(next.packageName)
+                        && next.userId == scope.key.virtualUserId
+                        && next.account != null
+                        && next.account.type.equals(accountType)
+                        && Objects.equals(next.authToken, authToken)) {
                     iterator.remove();
                 }
             }
@@ -486,7 +491,9 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
             Iterator<TokenCache> iterator = mTokenCaches.iterator();
             while (iterator.hasNext()) {
                 TokenCache next = iterator.next();
-                if (next.account.equals(account) && next.userId == userId) {
+                if (next != null && scope.key.virtualPackageName.equals(next.packageName)
+                        && next.userId == scope.key.virtualUserId
+                        && account.equals(next.account)) {
                     iterator.remove();
                 }
             }
@@ -544,14 +551,15 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
                 authenticatorInfo != null && authenticatorInfo.desc.customTokens;
 
         
-        final String callerPkg = loginOptions.getString(AccountManager.KEY_ANDROID_PACKAGE_NAME);
-
-        
-        loginOptions.putInt(AccountManager.KEY_CALLER_UID, Binder.getCallingUid());
-        loginOptions.putInt(AccountManager.KEY_CALLER_PID, Binder.getCallingPid());
+        final String callerPkg = scope.key.virtualPackageName;
+        final Bundle trustedOptions = loginOptions == null
+                ? new Bundle() : new Bundle(loginOptions);
+        trustedOptions.putString(AccountManager.KEY_ANDROID_PACKAGE_NAME, callerPkg);
+        trustedOptions.putInt(AccountManager.KEY_CALLER_UID, scope.processSnapshot.callingUid);
+        trustedOptions.putInt(AccountManager.KEY_CALLER_PID, scope.processSnapshot.callingPid);
 
         if (notifyOnAuthFailure) {
-            loginOptions.putBoolean(AccountManagerCompat.KEY_NOTIFY_ON_FAILURE, true);
+            trustedOptions.putBoolean(AccountManagerCompat.KEY_NOTIFY_ON_FAILURE, true);
         }
 
         
@@ -598,11 +606,11 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
                 false ) {
             @Override
             protected String toDebugString(long now) {
-                if (loginOptions != null) loginOptions.keySet();
+                trustedOptions.keySet();
                 return super.toDebugString(now) + ", getAuthToken"
                         + ", " + account.toString()
                         + ", authTokenType " + authTokenType
-                        + ", loginOptions " + loginOptions
+                        + ", loginOptions " + trustedOptions
                         + ", notifyOnAuthFailure " + notifyOnAuthFailure;
             }
 
@@ -610,7 +618,7 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
             public void run() throws RemoteException {
                 
                 
-                mAuthenticator.getAuthToken(this, account, authTokenType, loginOptions);
+                mAuthenticator.getAuthToken(this, account, authTokenType, trustedOptions);
             }
 
             @Override
@@ -627,23 +635,26 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
                         }
                         Account resultAccount = new Account(name, type);
                         if (!customTokens) {
+                            if (!AccountScopeResolver.isCurrent(scope)) {
+                                onError(AccountManager.ERROR_CODE_REMOTE_EXCEPTION,
+                                        "stale AccountScope rejected before token persistence");
+                                return;
+                            }
                             saveAuthTokenToDatabase(
-                                    mAccounts,
-                                    resultAccount,
-                                    authTokenType,
-                                    authToken);
+                                    mAccounts, resultAccount, authTokenType, authToken);
                         }
                         long expiryMillis = result.getLong(
                                 AbstractAccountAuthenticator.KEY_CUSTOM_TOKEN_EXPIRY, 0L);
                         if (customTokens
                                 && expiryMillis > System.currentTimeMillis()) {
+                            if (!AccountScopeResolver.isCurrent(scope)) {
+                                onError(AccountManager.ERROR_CODE_REMOTE_EXCEPTION,
+                                        "stale AccountScope rejected before custom-token cache insert");
+                                return;
+                            }
                             saveCachedToken(
-                                    mAccounts,
-                                    account,
-                                    callerPkg,
-                                    authTokenType,
-                                    authToken,
-                                    expiryMillis);
+                                    mAccounts, account, callerPkg, authTokenType,
+                                    authToken, expiryMillis);
                         }
                     }
 

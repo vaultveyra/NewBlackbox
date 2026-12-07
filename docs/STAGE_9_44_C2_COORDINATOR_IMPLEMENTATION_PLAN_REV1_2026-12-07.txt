@@ -825,3 +825,47 @@ Acceptance:
   cannot be proven quiescent.
 
 END ACCOUNTMANAGER CALLBACK LEASE REQUIREMENT
+
+
+----------------------------------------------------------------------
+9.M COMPOSITE BUCKET MATERIALIZATION ADMISSION BARRIER
+----------------------------------------------------------------------
+
+Additional source-confirmed race:
+- BAccountManagerService.getUserAccounts(AccountScope) validates that the
+  AccountScope is current and then may lazily create/publish an empty
+  BUserAccounts bucket in mScopedUserAccountsMap under
+  mCompositeTransactionLock + mScopedAccountsLock.
+- The method currently does not hold a UserAdmissionGate lease across that
+  map lookup/materialization.
+- A request may pass isCurrent() before deletion closes admission, then
+  publish/retrieve a bucket after the deletion linearization point. The store
+  purge is already gate-drained for mutations, but this read/materialization
+  path must also be serialized with deletion to prevent map resurrection.
+
+Normative rule:
+1. Every getUserAccounts(AccountScope) map lookup/materialization must execute
+   under AccountScopeAdmission's exact-user active lease.
+2. Keep the existing lifecycle + ProcessCallerSnapshot revalidation inside the
+   lease and before map access.
+3. Do not retain the gate monitor while acquiring mCompositeTransactionLock,
+   mScopedAccountsLock or BUserAccounts.lock.
+4. A closed/deleting user must be rejected before mScopedUserAccountsMap is
+   queried or a BUserAccounts object is created.
+5. The lease may end after the exact bucket reference is obtained; all
+   mutations and cache writes retain their own separate lease through commit.
+6. The deletion tests must prove a lookup/materialization queued after gate
+   closure does not create a target bucket, and a sibling-user lookup proceeds.
+
+Required synthetic test:
+- ACC-DEL-11: hold an admitted target lookup/materialization at a deterministic
+  barrier; close target admission and prove deletion waits; release the
+  lookup, complete gate drain, then prove a lookup after closure is rejected
+  before the scoped map changes. Verify sibling user remains readable.
+
+Acceptance:
+- Exact-head source review + synthetic assertion + CI must pass before this
+  barrier is marked VERIFIED. It does not replace the per-method contract or
+  device/Binder validation.
+
+END COMPOSITE MATERIALIZATION ADMISSION BARRIER

@@ -28,6 +28,7 @@ import top.niunaijun.blackboxa.util.MemoryManager
 import top.niunaijun.blackboxa.util.toast
 import top.niunaijun.blackboxa.view.base.LoadingActivity
 import top.niunaijun.blackboxa.view.main.MainActivity
+import top.niunaijun.blackboxa.view.main.ProfilePageIdentity
 import java.util.*
 import kotlin.math.abs
 
@@ -35,7 +36,7 @@ import kotlin.math.abs
 
 class AppsFragment : Fragment() {
 
-    var userID: Int = 0
+    var userID: Int = ProfilePageIdentity.CREATE_PROFILE_PAGE_ID
 
     private lateinit var viewModel: AppsViewModel
 
@@ -61,7 +62,9 @@ class AppsFragment : Fragment() {
             super.onCreate(savedInstanceState)
             viewModel =
                 ViewModelProvider(this, InjectionUtil.getAppsFactory()).get(AppsViewModel::class.java)
-            userID = requireArguments().getInt("userID", 0)
+            userID = requireArguments().getInt(
+                "userID", ProfilePageIdentity.CREATE_PROFILE_PAGE_ID
+            )
         } catch (e: Exception) {
             Log.e(TAG, "Error in onCreate: ${e.message}")
         }
@@ -177,26 +180,28 @@ class AppsFragment : Fragment() {
     override fun onStart() {
         try {
             super.onStart()
-            
-            
+            if (!ProfilePageIdentity.isRealUserId(userID)) {
+                viewBinding.stateView.showEmpty()
+                return
+            }
+
             try {
                 BlackBoxCore.get().addServiceAvailableCallback {
                     Log.d(TAG, "Services became available, refreshing app list")
-                    
-                    viewModel.getInstalledAppsWithRetry(userID)
+                    if (ProfilePageIdentity.isRealUserId(userID)) {
+                        viewModel.getInstalledAppsWithRetry(userID)
+                    }
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Error registering service available callback: ${e.message}")
             }
-            
             viewModel.getInstalledAppsWithRetry(userID)
         } catch (e: Exception) {
             Log.e(TAG, "Error in onStart: ${e.message}")
         }
     }
 
-    
-    private fun interceptTouch() {
+        private fun interceptTouch() {
         try {
             val point = Point()
             var isScrolling = false
@@ -379,8 +384,12 @@ class AppsFragment : Fragment() {
     
     private fun initData() {
         try {
-            viewBinding.stateView.showLoading()
-            viewModel.getInstalledApps(userID)
+            if (!ProfilePageIdentity.isRealUserId(userID)) {
+                viewBinding.stateView.showEmpty()
+            } else {
+                viewBinding.stateView.showLoading()
+                viewModel.getInstalledApps(userID)
+            }
             viewModel.appsLiveData.observe(viewLifecycleOwner) {
                 try {
                     if (it != null) {
@@ -512,6 +521,10 @@ class AppsFragment : Fragment() {
 
     fun installApk(source: String) {
         try {
+            if (!ProfilePageIdentity.isRealUserId(userID)) {
+                requireContext().toast("Create a profile before installing an app.")
+                return
+            }
             showLoading()
             viewModel.install(source, userID)
         } catch (e: Exception) {

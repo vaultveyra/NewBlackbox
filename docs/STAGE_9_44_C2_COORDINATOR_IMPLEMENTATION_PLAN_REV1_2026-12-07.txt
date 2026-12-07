@@ -1367,3 +1367,60 @@ cold process bootstrap, slot allocator integration or deletion cleanup. The
 Jobs hook remains NOT IMPLEMENTED / NOT VERIFIED.
 
 END DURABLE JOB OWNER LEDGER CONTRACT
+
+
+----------------------------------------------------------------------
+9.S HOST JOB ID NAMESPACE / PROCESS-MANAGER LOCK-ORDER BARRIER
+----------------------------------------------------------------------
+
+Additional concurrency and host-ownership requirements:
+1. The host JobScheduler namespace is shared by every component running under
+   this host application's UID, including native host code and virtual callers.
+   A pending-job snapshot is necessary but does not by itself prevent an
+   unrelated native caller from concurrently scheduling the same integer after
+   the snapshot and before the virtual schedule call.
+2. Before production integration, reserve the configured high hostJobId range
+   exclusively for virtual Job mappings. Every first-party/native host
+   JobScheduler callsite must be audited and must avoid this range. If a
+   third-party SDK can schedule arbitrary IDs under the same UID and cannot be
+   mediated, uniqueness cannot be proved; virtual schedule must fail closed
+   rather than claim collision-free ownership.
+3. Every schedule operation must serialize virtual reservations with other
+   virtual schedule operations across all virtual users, then recheck the host
+   pending-job snapshot before commit. Host-side readback must confirm the
+   scheduled record's exact ID and ProxyJobService component.
+4. BJobManagerService.systemReady() runs before BProcessManagerService.systemReady()
+   in BlackBoxSystem.startup(). JobOwnerStore and reserved-bpid snapshot
+   initialization must complete (or fail closed) before the ProcessManager
+   accepts new starts.
+5. ProcessManager's getUsingBPidL() runs while holding mProcessLock. It must
+   not perform JobOwnerStore disk I/O or acquire a store lock in that critical
+   section. BJobManagerService must publish an immutable/volatile in-memory
+   reserved-bpid snapshot after each durable ledger commit. ProcessManager
+   consults only that snapshot while holding mProcessLock.
+6. Lock order: no code may hold the JobOwnerStore lock while calling
+   BProcessManagerService.startProcessLocked(), Binder, JobScheduler or
+   PackageManager. Resolve/create the ProcessRecord first; then reserve and
+   persist the bpid/job mapping; on failure, unwind only the exact newly
+   created process where safe and do not schedule the host Job.
+7. Removal updates the reserved-bpid snapshot only after host JobScheduler
+   absence is independently verified and the exact durable ledger removal
+   succeeds. An uncertain cancel/readback retains the reservation.
+8. The first-party/native host scheduler namespace audit is an acceptance
+   prerequisite; an empty current pending list cannot prove that a concurrent
+   or future native host job will never collide with the reserved range.
+
+Additional synthetic acceptance:
+- JOB-ID-NS-01: a native-host occupied reserved ID is never reused.
+- JOB-ID-NS-02: concurrent virtual reservations are serialized and unique.
+- JOB-ID-NS-03: unavailable exclusive host namespace causes fail-closed
+  scheduling rather than ambiguous ID reuse.
+- JOB-LOCK-01: ProcessManager reads only an immutable reserved-bpid snapshot;
+  no disk/storage lock is acquired beneath mProcessLock.
+- JOB-LOCK-02: schedule failure before durable reservation does not leak a
+  ProcessRecord or bpid lease; failure after reservation preserves or rolls
+  back only after host absence proof.
+- JOB-LOCK-03: no JobOwnerStore lock is held across ProcessManager, Binder,
+  PackageManager or host JobScheduler operations.
+
+END HOST JOB ID NAMESPACE / LOCK-ORDER BARRIER

@@ -69,7 +69,11 @@ class ListActivity : BaseActivity() {
         viewModel =
                 ViewModelProvider(this, InjectionUtil.getListFactory())
                         .get(ListViewModel::class.java)
-        val userID = intent.getIntExtra("userID", 0)
+        val userID = intent.getIntExtra("userID", -1)
+        if (userID < 0) {
+            finish()
+            return
+        }
         viewModel.getInstallAppList(userID)
         viewBinding.toolbarLayout.toolbar.setTitle(R.string.installed_app)
 
@@ -149,8 +153,10 @@ class ListActivity : BaseActivity() {
     }
 
     companion object {
-        fun start(context: Context) {
+        fun start(context: Context, userId: Int) {
+            if (userId < 0) return
             val intent = Intent(context, ListActivity::class.java)
+            intent.putExtra("userID", userId)
             context.startActivity(intent)
         }
     }

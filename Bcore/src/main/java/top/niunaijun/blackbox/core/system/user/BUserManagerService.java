@@ -265,6 +265,13 @@ public class BUserManagerService extends IBUserManagerService.Stub implements IS
             try {
                 return coordinator.deleteUser(userId);
             } catch (IOException e) {
+                // A failed journal write may have rolled back before ACTIVE ->
+                // DELETING became durable. Reopen only after an independent
+                // read-from-storage proves that this exact user is still ACTIVE.
+                if (!reopenAdmissionIfDurablyActive(gate, mRegistry, userId)) {
+                    Log.w(TAG, "Keeping virtual-user admission closed after deletion failure: "
+                            + userId);
+                }
                 Log.e(TAG, "Virtual-user deletion journal/coordinator failed", e);
                 RemoteException remote = new RemoteException(
                         "Virtual-user deletion outcome is not safely committed");
@@ -382,6 +389,29 @@ public class BUserManagerService extends IBUserManagerService.Stub implements IS
 
     private void openUserAdmission(int userId) {
         getUserAdmissionGate(userId).reopen();
+    }
+
+    /**
+     * Admission recovery is allowed only after a fresh durable registry read
+     * proves that the target lifecycle transition did not commit.
+     *
+     * @return true only when the exact target gate was reopened.
+     */
+    static boolean reopenAdmissionIfDurablyActive(UserAdmissionGate gate,
+                                                   UserRegistryStore registry,
+                                                   int userId) {
+        if (gate == null || registry == null || userId < 0) {
+            return false;
+        }
+        try {
+            if (registry.isUserActiveFromStorage(userId)) {
+                gate.reopen();
+                return true;
+            }
+        } catch (IOException ignored) {
+            // Unknown/corrupt/unreadable durable state must remain fail-closed.
+        }
+        return false;
     }
 
     static final class UserAdmissionGate {

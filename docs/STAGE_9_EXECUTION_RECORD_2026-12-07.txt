@@ -384,3 +384,67 @@ Phase A status:
 - AccountManager / ProcessManager source changes: NOT YET STARTED at this
   documentation commit.
 - Stage 9.10 required tests: 0 / 37 executed.
+
+
+19. LATEST C1 / PHASE A SOURCE STATE RECONCILIATION
+The C1 implementation checkpoint recorded in Section 15 remains the exact
+verified C1 build head:
+- commit 82f00d97fe82500d6d7001b93368997db56ed0e7
+- CI run 47792027717 — SUCCESS
+- 26 synthetic JVM test methods passed; all listed Debug tasks passed.
+- This verifies build/unit-test evidence for that exact head, not end-to-end
+  Binder/service/device behavior.
+
+After that C1 head, the branch advanced by five commits after the Phase A
+freeze addendum. The current source readback now includes:
+- ProcessRecord processIncarnationId allocated monotonically from AtomicLong.
+- New immutable ProcessCallerSnapshot with captured PID, Binder UID, host UID,
+  packageName, processName, virtualUserId, virtualAppId and process generation.
+- BProcessManagerService snapshot resolution and revalidation under
+  mPidsSelfLocked; PID list add/remove/rollback/death/kill/PID assignment
+  synchronization paths use the frozen single PID lock.
+- ProcessCallerSnapshotTest with five synthetic Robolectric test methods:
+  valid tuple capture; unknown PID/UID mismatch; duplicate PID; PID reuse and
+  process-generation rejection; deterministic registry-lock race.
+- Commit 8f3339c929140d4fdebcaccb58c5aae4558c5ff6 is the Phase A freeze document
+  commit. Comparison from that freeze commit to the current branch is five
+  commits ahead / zero behind, with changes limited to ProcessManager/
+  ProcessRecord/ProcessCallerSnapshot, its test and this execution record.
+- These five post-freeze source/test commits have NOT yet been tied to a
+  successful exact-head CI run. The older C1 green run must not be used to
+  claim the later ProcessCallerSnapshot code is validated.
+
+20. PHASE B CHECKLIST
+Before the next Phase B source additions, this checklist was committed:
+docs/STAGE_9_10_PHASE_B_COMPOSITE_ACCOUNT_SCOPE_STORE_CHECKLIST_REV1_2026-12-07.txt
+- Commit: 65e2a2234e3cd8eba2404d499f6b22507d9cdf21
+- It freezes AccountScopeKey / AccountScope, account-scopes.bin VVAS v1 schema,
+  AtomicFile publication semantics, strict corruption/failure handling,
+  accounts.conf no-touch rule and the synthetic test acceptance mapping.
+- Phase B source implementation status at this checkpoint:
+  ProcessCallerSnapshot / ProcessRecord / BProcessManagerService source present
+  but exact-head CI pending;
+  AccountScopeKey NOT STARTED;
+  AccountScope NOT STARTED;
+  account-scopes.bin path NOT STARTED;
+  CompositeAccountStore NOT STARTED;
+  CompositeAccountStore tests NOT STARTED;
+  BAccountManagerService integration NOT STARTED;
+  TokenCache composite-scope conversion NOT STARTED.
+
+21. CURRENT CHECKPOINT — 2026-12-07
+- C0: VERIFIED at exact scoped head 27a61f636f57ca40cdb4536144749f52ca2cf20
+  (run 47787740956; 18 JVM tests; Debug build and instrumentation APK compile).
+- C1 source/build checkpoint: VERIFIED at exact head
+  82f00d97fe82500d6d7001b93368997db56ed0e7 (run 47792027717; 26 JVM tests;
+  build success); end-to-end runtime/emulator/device validation remains NOT RUN.
+- Phase A contract: FROZEN in REV1 addendum; ProcessCallerSnapshot follow-on
+  code/test is present but its exact latest head still needs CI.
+- Stage 9.10 Phase B: checklist committed; no AccountScope/store/service
+  integration code has yet been added.
+- Stage 9.10 required suite: 0 / 37 original matrix cases executed as a
+  complete suite. Separate C0/C1 and ProcessCallerSnapshot tests passed only
+  on their respective exact tested heads as documented.
+- Stage 9.44: deletion coordinator NOT STARTED; T1-T100 0 executed.
+- accounts.conf and real account/credential/userData/token/session records:
+  not read, opened, migrated or changed.

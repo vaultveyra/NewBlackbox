@@ -168,15 +168,28 @@ public final class BUserDeletionResult implements Parcelable {
                 || retryRequired(failedComponents) || errorCode != null)) {
             throw new IllegalArgumentException("NOT_FOUND cannot carry operation state");
         }
+        if (statusCode == STATUS_INVALID_PROTECTED_USER
+                && (completedStage != STAGE_NONE || retryable
+                || retryRequired(failedComponents))) {
+            throw new IllegalArgumentException(
+                    "INVALID_PROTECTED_USER cannot carry deletion progress");
+        }
         if ((statusCode == STATUS_PARTIAL_RETRYABLE || statusCode == STATUS_FAILED)
                 && (errorCode == null || errorCode.isEmpty())) {
             throw new IllegalArgumentException("failure status requires an errorCode");
         }
-        if (statusCode == STATUS_PARTIAL_RETRYABLE && !retryable) {
-            throw new IllegalArgumentException("PARTIAL_RETRYABLE must be retryable");
+        if (statusCode == STATUS_PARTIAL_RETRYABLE
+                && (!retryable || completedStage >= STAGE_VERIFIED)) {
+            throw new IllegalArgumentException(
+                    "PARTIAL_RETRYABLE must be retryable and pre-VERIFIED");
         }
-        if (statusCode != STATUS_PARTIAL_RETRYABLE && retryable
-                && statusCode != STATUS_IN_PROGRESS) {
+        if (statusCode == STATUS_IN_PROGRESS
+                && (retryable || completedStage >= STAGE_VERIFIED)) {
+            throw new IllegalArgumentException(
+                    "IN_PROGRESS cannot be retryable or claim VERIFIED");
+        }
+        if (statusCode != STATUS_PARTIAL_RETRYABLE && statusCode != STATUS_IN_PROGRESS
+                && retryable) {
             throw new IllegalArgumentException("unexpected retryable status");
         }
     }

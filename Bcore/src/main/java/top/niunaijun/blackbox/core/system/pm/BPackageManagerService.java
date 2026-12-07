@@ -774,10 +774,11 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
 
     @Override
     public void deleteUser(int userId) throws RemoteException {
-        if (!deleteUserForLifecycle(userId)) {
-            throw new RemoteException(
-                    "Per-user package settings remain after deletion attempt for " + userId);
-        }
+        // PackageManagerService is not the owner of the unified user lifecycle.
+        // Keep the Binder entry point fail-closed so callers cannot bypass the
+        // typed UserManager deletion coordinator and skip other user stores.
+        throw new RemoteException(
+                "Direct package-service user deletion is disabled; use the result-bearing UserManager API.");
     }
 
     @Override

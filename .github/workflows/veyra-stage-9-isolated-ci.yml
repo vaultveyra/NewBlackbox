@@ -69,6 +69,7 @@ jobs:
             :Bcore:testDebugUnitTest \
             :Bcore:assembleDebug \
             :app:assembleDebug \
+            :app:assembleDebugAndroidTest \
             :black-reflection:assemble \
             :compiler:assemble
 
@@ -78,7 +79,7 @@ jobs:
           set -euo pipefail
           test -z "$(git status --porcelain)"
           echo "SYNTHETIC_TEST_TASK=:Bcore:testDebugUnitTest"
-          echo "DEBUG_COMPILE_TASKS=:Bcore:assembleDebug,:app:assembleDebug,:black-reflection:assemble,:compiler:assemble"
+          echo "DEBUG_COMPILE_TASKS=:Bcore:assembleDebug,:app:assembleDebug,:app:assembleDebugAndroidTest,:black-reflection:assemble,:compiler:assemble"
           echo "ARTIFACT_UPLOAD=DISABLED"
           echo "SIGNING=NOT_INVOKED"
           echo "TELEGRAM=NOT_INVOKED"

@@ -63,6 +63,14 @@ public class BEnvironment {
         return new File(getSystemDir(), "user-registry.bin");
     }
 
+    /**
+     * Durable owner mapping for virtual JobScheduler records. This is separate
+     * from legacy account state and from per-user application data.
+     */
+    public static File getJobOwnerRegistryConf() {
+        return new File(getSystemDir(), "job-owner-registry.bin");
+    }
+
     public static File getUidConf() {
         return new File(getSystemDir(), "uid.conf");
     }

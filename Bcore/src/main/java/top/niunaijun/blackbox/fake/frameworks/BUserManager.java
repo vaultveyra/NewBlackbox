@@ -9,6 +9,7 @@ import java.util.List;
 
 import top.niunaijun.blackbox.core.system.ServiceManager;
 import top.niunaijun.blackbox.core.system.user.BUserInfo;
+import top.niunaijun.blackbox.core.system.user.BUserDeletionResult;
 import top.niunaijun.blackbox.core.system.user.IBUserManagerService;
 import top.niunaijun.blackbox.utils.Slog;
 
@@ -76,30 +77,33 @@ public class BUserManager extends BlackManager<IBUserManagerService> {
         return null;
     }
 
-    public void deleteUser(int userId) {
+    /**
+     * Result-bearing deletion call. Do not retry a DeadObjectException here:
+     * the durable operation may already have advanced and is safely retried by
+     * a later explicit request using the same user ID and persisted operationId.
+     */
+    public BUserDeletionResult deleteUserWithResult(int userId) {
         try {
             IBUserManagerService service = getService();
-            if (service != null) {
-                service.deleteUser(userId);
-            } else {
-                Slog.w(TAG, "UserManager service is null, cannot delete user");
+            if (service == null) {
+                throw new IllegalStateException("UserManager service is unavailable");
             }
+            return service.deleteUserWithResult(userId);
         } catch (DeadObjectException e) {
-            Slog.w(TAG, "UserManager service died during deleteUser, clearing cache and retrying", e);
             clearServiceCache();
-            try {
-                Thread.sleep(100);
-                IBUserManagerService service = getService();
-                if (service != null) {
-                    service.deleteUser(userId);
-                }
-            } catch (Exception retryException) {
-                Slog.e(TAG, "Failed to delete user after retry", retryException);
-            }
+            throw new IllegalStateException(
+                    "UserManager died during deletion; query/retry the durable operation", e);
         } catch (RemoteException e) {
-            Slog.e(TAG, "RemoteException in deleteUser", e);
-        } catch (Exception e) {
-            Slog.e(TAG, "Unexpected error in deleteUser", e);
+            throw new IllegalStateException("User deletion outcome is unavailable", e);
+        }
+    }
+
+    public void deleteUser(int userId) {
+        BUserDeletionResult result = deleteUserWithResult(userId);
+        if (result.statusCode != BUserDeletionResult.STATUS_SUCCESS
+                && result.statusCode != BUserDeletionResult.STATUS_ALREADY_DELETED) {
+            throw new IllegalStateException("User deletion is incomplete: "
+                    + result.statusCode + " / " + result.errorCode);
         }
     }
 

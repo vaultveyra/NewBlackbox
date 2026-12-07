@@ -270,6 +270,92 @@ public class BProcessManagerService implements ISystemService {
         }
     }
 
+    /**
+     * Removes every ProcessRecord owned by one virtual user, requests process
+     * termination outside registry locks, and verifies that the corresponding
+     * host PIDs have exited. A missing process-list readback fails closed.
+     */
+    public boolean killUserProcessesAndWait(int userId, long timeoutMillis) {
+        if (userId < 0 || timeoutMillis <= 0L) {
+            return false;
+        }
+        final List<ProcessRecord> stopped = new ArrayList<>();
+        synchronized (mProcessLock) {
+            synchronized (mPidsSelfLocked) {
+                for (ProcessRecord record : mPidsSelfLocked) {
+                    if (record != null && record.userId == userId) {
+                        stopped.add(record);
+                    }
+                }
+                mPidsSelfLocked.removeAll(stopped);
+            }
+            synchronized (mProcessMap) {
+                List<Integer> emptyKeys = new ArrayList<>();
+                for (Map.Entry<Integer, Map<String, ProcessRecord>> entry
+                        : mProcessMap.entrySet()) {
+                    Map<String, ProcessRecord> processes = entry.getValue();
+                    if (processes == null) {
+                        emptyKeys.add(entry.getKey());
+                        continue;
+                    }
+                    processes.values().removeIf(record ->
+                            record != null && record.userId == userId);
+                    if (processes.isEmpty()) {
+                        emptyKeys.add(entry.getKey());
+                    }
+                }
+                for (Integer key : emptyKeys) {
+                    mProcessMap.remove(key);
+                }
+            }
+        }
+
+        for (ProcessRecord record : stopped) {
+            record.kill();
+        }
+
+        long deadline = System.currentTimeMillis() + timeoutMillis;
+        while (true) {
+            boolean anyRunning = false;
+            ActivityManager manager = (ActivityManager) BlackBoxCore.getContext()
+                    .getSystemService(Context.ACTIVITY_SERVICE);
+            if (manager == null) {
+                return false;
+            }
+            List<ActivityManager.RunningAppProcessInfo> running =
+                    manager.getRunningAppProcesses();
+            if (running == null) {
+                return false;
+            }
+            for (ProcessRecord record : stopped) {
+                if (record.pid <= 0) {
+                    return false;
+                }
+                for (ActivityManager.RunningAppProcessInfo process : running) {
+                    if (process != null && process.pid == record.pid) {
+                        anyRunning = true;
+                        break;
+                    }
+                }
+                if (anyRunning) {
+                    break;
+                }
+            }
+            if (!anyRunning) {
+                return true;
+            }
+            if (System.currentTimeMillis() >= deadline) {
+                return false;
+            }
+            try {
+                Thread.sleep(50L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+    }
+
     public List<ProcessRecord> getPackageProcessAsUser(String packageName, int userId) {
         synchronized (mProcessMap) {
             int buid = BUserHandle.getUid(userId, BPackageManagerService.get().getAppId(packageName));

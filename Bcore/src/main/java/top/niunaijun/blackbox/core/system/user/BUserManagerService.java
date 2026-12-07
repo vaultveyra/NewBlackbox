@@ -19,6 +19,7 @@ import java.util.Set;
 
 import top.niunaijun.blackbox.core.env.BEnvironment;
 import top.niunaijun.blackbox.core.system.ISystemService;
+import top.niunaijun.blackbox.core.system.BProcessManagerService;
 import top.niunaijun.blackbox.core.system.pm.BPackageManagerService;
 import top.niunaijun.blackbox.utils.CloseUtils;
 import top.niunaijun.blackbox.utils.FileUtils;
@@ -35,6 +36,7 @@ public class BUserManagerService extends IBUserManagerService.Stub implements IS
     private final Object mUserOperationLock = new Object();
     private volatile UserRegistryStore mRegistry;
     private volatile boolean mRegistryReady;
+    private volatile BUserDeletionCoordinator mDeletionCoordinator;
 
     public static BUserManagerService get() {
         return sService;
@@ -60,6 +62,7 @@ public class BUserManagerService extends IBUserManagerService.Stub implements IS
                     new UserRegistryStore(BEnvironment.getUserRegistryConf());
             registry.loadOrMigrate(legacyIds, directoryIds);
             mRegistry = registry;
+            mDeletionCoordinator = createDeletionCoordinator(registry);
             mRegistryReady = true;
             Log.i(TAG, "Virtual-user registry loaded; highWater="
                     + registry.getHighWaterUserId());
@@ -220,21 +223,87 @@ public class BUserManagerService extends IBUserManagerService.Stub implements IS
         return getUsers();
     }
 
+    @Override
+    public BUserDeletionResult deleteUserWithResult(int userId) throws RemoteException {
+        if (userId < 0) {
+            throw new IllegalArgumentException("virtual user ID must be non-negative");
+        }
+        BUserDeletionCoordinator coordinator = mDeletionCoordinator;
+        if (!isRegistryReady() || coordinator == null) {
+            throw new RemoteException("Deletion coordinator is not ready");
+        }
+        synchronized (mUserOperationLock) {
+            try {
+                return coordinator.deleteUser(userId);
+            } catch (IOException e) {
+                Log.e(TAG, "Virtual-user deletion journal/coordinator failed", e);
+                RemoteException remote = new RemoteException(
+                        "Virtual-user deletion outcome is not safely committed");
+                remote.initCause(e);
+                throw remote;
+            }
+        }
+    }
+
     /**
-     * Legacy destructive entry point retained for source compatibility.
-     * Stage C2 replaces this method with the verified Stage 9.44 coordinator.
+     * Source-compatible legacy endpoint. It never treats a partial/retryable
+     * result as success; callers that need progress must use deleteUserWithResult.
      */
     @Override
     public void deleteUser(int userId) throws RemoteException {
-        synchronized (mUserLock) {
-            synchronized (mUsers) {
-                BPackageManagerService.get().deleteUser(userId);
-                mUsers.remove(userId);
-                saveUserInfoLocked();
-                FileUtils.deleteDir(BEnvironment.getUserDir(userId));
-                FileUtils.deleteDir(BEnvironment.getExternalUserDir(userId));
-            }
+        BUserDeletionResult result = deleteUserWithResult(userId);
+        if (result.statusCode != BUserDeletionResult.STATUS_SUCCESS
+                && result.statusCode != BUserDeletionResult.STATUS_ALREADY_DELETED) {
+            throw new RemoteException("Virtual-user deletion is incomplete: "
+                    + result.statusCode + " / " + result.errorCode);
         }
+    }
+
+    private BUserDeletionCoordinator createDeletionCoordinator(UserRegistryStore registry) {
+        return new BUserDeletionCoordinator(new BUserDeletionCoordinator.Journal() {
+            @Override
+            public UserRegistryStore.DeletionOperation beginDeletion(int userId)
+                    throws IOException {
+                return registry.beginDeletion(userId);
+            }
+
+            @Override
+            public boolean updateProgress(int userId, long operationId, int completedStage)
+                    throws IOException {
+                return registry.updateDeletionProgress(userId, operationId, completedStage);
+            }
+
+            @Override
+            public boolean markRetryable(int userId, long operationId, int completedStage,
+                                         String errorCode, List<String> failedComponents)
+                    throws IOException {
+                return registry.markDeletionRetryable(userId, operationId, completedStage,
+                        errorCode, failedComponents);
+            }
+
+            @Override
+            public boolean markDeleted(int userId, long operationId) throws IOException {
+                return registry.markDeletedAfterVerification(userId, operationId);
+            }
+        }, new BUserDeletionCoordinator.StageExecutor() {
+            @Override
+            public String executeStage(int userId, long operationId, int stage) {
+                if (stage == BUserDeletionResult.STAGE_PROCESSES_STOPPED) {
+                    return BProcessManagerService.get().killUserProcessesAndWait(userId, 5000L)
+                            ? null : "PROCESS_STOP_NOT_VERIFIED";
+                }
+                // Activity/ActiveServices, Jobs, Location, AccountManager,
+                // notifications, host metadata and shortcut hooks are added
+                // in the following C2.3 source slices. Never skip them.
+                return "STAGE_HOOK_NOT_IMPLEMENTED";
+            }
+
+            @Override
+            public boolean verifyDeletion(int userId, long operationId) {
+                // A missing Stage 9.44 subsystem hook must always block success.
+                return false;
+            }
+        });
     }
 
     private boolean isRegistryReady() {

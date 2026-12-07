@@ -1,6 +1,7 @@
 package top.niunaijun.blackbox.core.system.location;
 
 import android.os.IBinder;
+import android.os.IInterface;
 import android.os.Parcel;
 import android.os.RemoteException;
 import android.util.AtomicFile;
@@ -83,11 +84,15 @@ public class BLocationManagerService extends IBLocationManagerService.Stub imple
                     @Override
                     public void notify(IBinder listener, BLocation location)
                             throws RemoteException {
-                        BRILocationListenerStub stub = BRILocationListenerStub.get();
-                        if (stub == null) {
+                        if (BRILocationListenerStub.get() == null) {
                             throw new RemoteException("Location listener stub is unavailable");
                         }
-                        BRILocationListener.get(stub.asInterface(listener))
+                        IInterface listenerInterface =
+                                BRILocationListenerStub.get().asInterface(listener);
+                        if (listenerInterface == null) {
+                            throw new RemoteException("Location listener interface is unavailable");
+                        }
+                        BRILocationListener.get(listenerInterface)
                                 .onLocationChanged(location.convert2SystemLocation());
                     }
                 });
@@ -576,16 +581,8 @@ public class BLocationManagerService extends IBLocationManagerService.Stub imple
 
                 lastLocation = location;
                 lastSentAt = now;
-                mCallbackPoster.post(() -> {
-                    if (!shouldDeliver(listener, record)) {
-                        return;
-                    }
-                    try {
-                        mLocationNotifier.notify(listener, location);
-                    } catch (RemoteException e) {
-                        onBinderDied(listener, record);
-                    }
-                });
+                mCallbackPoster.post(() ->
+                        deliverLocationCallback(listener, record, location));
 
                 if (!sleepUnlessCancelled(record)) {
                     break;
@@ -607,6 +604,29 @@ public class BLocationManagerService extends IBLocationManagerService.Stub imple
             return mUserAccess.isActive(record.userId);
         } catch (RuntimeException failure) {
             return false;
+        }
+    }
+
+    /**
+     * A per-user in-flight lease is held across notification, but its monitor
+     * is not. Synchronous callbacks may safely re-enter Location APIs. Deletion
+     * closes admission and drains leases before the DELETING journal is written.
+     */
+    private void deliverLocationCallback(IBinder listener, LocationRecord record,
+                                         BLocation location) {
+        try {
+            mUserAccess.withActiveUser(record.userId, () -> {
+                if (record.isCancelled() || !listener.pingBinder()
+                        || !isCurrentListener(listener, record)) {
+                    return null;
+                }
+                mLocationNotifier.notify(listener, location);
+                return null;
+            });
+        } catch (RemoteException deadBinder) {
+            onBinderDied(listener, record);
+        } catch (Exception inactiveOrStale) {
+            // Inactive, cancelled or replaced records are rejected fail-closed.
         }
     }
 

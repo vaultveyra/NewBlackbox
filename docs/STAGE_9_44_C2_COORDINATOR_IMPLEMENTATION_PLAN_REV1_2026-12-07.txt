@@ -476,3 +476,64 @@ Tests must inject write failure and confirm the candidate was never published,
 then retry successfully and verify target absence plus sibling/global retention.
 
 END CANDIDATE-PUBLISH REFINEMENT
+
+
+----------------------------------------------------------------------
+9.I DURABLE JOURNAL-FAILURE / USER-ADMISSION RECOVERY — REQUIRED
+----------------------------------------------------------------------
+
+Source-audited failure boundary (current branch checkpoint 534f7ff):
+- deleteUserWithResult closes the target user's UserAdmissionGate and drains
+  admitted operations before calling BUserDeletionCoordinator.deleteUser().
+- The coordinator first calls Journal.beginDeletion(), which delegates to
+  UserRegistryStore.beginDeletion().
+- beginDeletion refreshes the durable registry, constructs ACTIVE ->
+  DELETING in a detached State copy, and calls commitLocked().
+- commitLocked publishes mState only after Storage.writeAtomically returns.
+- If the initial AtomicFile journal write fails and rolls back, the durable
+  lifecycle remains ACTIVE. The current BUserManagerService IOException catch
+  throws RemoteException without reopening the gate. This can leave an ACTIVE
+  virtual user permanently denied ordinary operations until process restart.
+
+Normative recovery contract:
+1. An IOException from the coordinator/journal is not, by itself, evidence that
+   the ACTIVE -> DELETING transition was committed or not committed.
+2. After such an IOException, admission may be reopened only after a fresh
+   durable read of the registry confirms that the exact target record is
+   ACTIVE. A cached in-memory lifecycle value alone is not sufficient.
+3. Reopen only the exact target user's gate. Do not reopen sibling gates, reset
+   lifecycle state, decrement operation IDs, erase failure history, replay
+   cleanup, or mutate user.conf/accounts.conf.
+4. Keep admission closed if the durable read reports DELETING,
+   DELETE_FAILED_RETRYABLE, DELETED, any non-ACTIVE/unknown state, or if the
+   read itself fails, the registry is missing/corrupt, or status cannot be
+   established.
+5. The exception must still propagate as a failure to the caller. Reopening an
+   ACTIVE gate after a proven pre-transition persistence failure is admission
+   recovery, not deletion success.
+6. A failure after DELETING is durable must preserve the closed gate so the
+   same durable operation can be safely resumed. No journal rollback is allowed.
+
+Required synthetic acceptance tests (temporary/injected storage only):
+- GATE-RECOVERY-01: initialize an ACTIVE synthetic user; inject an AtomicFile
+  write failure for the first beginDeletion commit and verify rollback leaves
+  the durable record ACTIVE; verify the caller receives failure, the exact
+  gate reopens, and a subsequent ordinary admission succeeds.
+- GATE-RECOVERY-02: make DELETING durable, then inject failure in a later
+  progress/journal write; verify durable readback is non-ACTIVE and the gate
+  remains closed for retry.
+- GATE-RECOVERY-03: after a coordinator IOException, make the durable
+  readback fail/corrupt; verify the gate remains closed (fail closed).
+- GATE-RECOVERY-04: verify recovery changes only the target gate and does not
+  change registry bytes, operation IDs, failure history, sibling lifecycle
+  records, user.conf, accounts.conf, or any real/private user data.
+
+Acceptance gate:
+- The implementation must use an explicit read-from-storage lifecycle check
+  and a bounded, deterministic test seam for injected read/write failures.
+- Both source review and exact-head CI must pass before this item is VERIFIED.
+- Stage 9.44 T1-T100 integrated acceptance, C2.3 subsystem completion and
+  independent final deletion postcondition verification remain separate gates;
+  this correction does not authorize claiming deletion success.
+
+END DURABLE JOURNAL-FAILURE / ADMISSION RECOVERY REQUIREMENT

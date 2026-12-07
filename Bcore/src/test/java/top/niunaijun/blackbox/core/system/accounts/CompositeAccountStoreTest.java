@@ -377,9 +377,94 @@ public class CompositeAccountStoreTest {
         return fileBytes.toByteArray();
     }
 
+    @Test
+    public void removeUserPurgesAllPackagesForOnlyTheTargetUser() throws Exception {
+        MemoryStorage storage = new MemoryStorage();
+        File file = new File(temporaryFolder.getRoot(), "remove-user-scopes.bin");
+        CompositeAccountStore store = new CompositeAccountStore(file, storage);
+        AccountScopeKey alphaFive = new AccountScopeKey("com.example.alpha", 5);
+        AccountScopeKey betaFive = new AccountScopeKey("com.example.beta", 5);
+        AccountScopeKey alphaSix = new AccountScopeKey("com.example.alpha", 6);
+        AccountScopeKey gammaSeven = new AccountScopeKey("com.example.gamma", 7);
+        store.saveAll(map(
+                alphaFive, accountBucket(5, "alpha-five", "pw-a5", "ta5"),
+                betaFive, accountBucket(5, "beta-five", "pw-b5", "tb5"),
+                alphaSix, accountBucket(6, "alpha-six", "pw-a6", "ta6"),
+                gammaSeven, accountBucket(7, "gamma-seven", "pw-g7", "tg7")));
+
+        assertEquals(2, store.removeUser(5));
+        Map<AccountScopeKey, BUserAccounts> after = store.loadAll();
+        assertFalse(after.containsKey(alphaFive));
+        assertFalse(after.containsKey(betaFive));
+        assertEquals("pw-a6", after.get(alphaSix).accounts.get(0).password);
+        assertEquals("pw-g7", after.get(gammaSeven).accounts.get(0).password);
+    }
+
+    @Test
+    public void failedRemoveUserAtomicCommitPreservesPreviousCommittedBytes()
+            throws Exception {
+        MemoryStorage storage = new MemoryStorage();
+        File file = new File(temporaryFolder.getRoot(), "remove-user-write-failure.bin");
+        CompositeAccountStore store = new CompositeAccountStore(file, storage);
+        AccountScopeKey alphaFive = new AccountScopeKey("com.example.alpha", 5);
+        AccountScopeKey betaFive = new AccountScopeKey("com.example.beta", 5);
+        AccountScopeKey alphaSix = new AccountScopeKey("com.example.alpha", 6);
+        store.saveAll(map(
+                alphaFive, accountBucket(5, "alpha-five", "pw-a5", "ta5"),
+                betaFive, accountBucket(5, "beta-five", "pw-b5", "tb5"),
+                alphaSix, accountBucket(6, "alpha-six", "pw-a6", "ta6")));
+        byte[] before = storage.bytes.clone();
+
+        storage.failNextWrite = true;
+        try {
+            store.removeUser(5);
+            fail("expected synthetic AtomicFile removal failure");
+        } catch (IOException expected) {
+            // Expected: no successful purge result is returned.
+        }
+
+        assertArrayEquals(before, storage.bytes);
+        CompositeAccountStore reopened = new CompositeAccountStore(file, storage);
+        assertNotNull(reopened.get(alphaFive));
+        assertNotNull(reopened.get(betaFive));
+        assertNotNull(reopened.get(alphaSix));
+    }
+
+    @Test
+    public void removeUserIsIdempotentAndReadbackFailureNeverReportsSuccess()
+            throws Exception {
+        MemoryStorage storage = new MemoryStorage();
+        File file = new File(temporaryFolder.getRoot(), "remove-user-readback-failure.bin");
+        CompositeAccountStore store = new CompositeAccountStore(file, storage);
+        AccountScopeKey alphaFive = new AccountScopeKey("com.example.alpha", 5);
+        AccountScopeKey betaFive = new AccountScopeKey("com.example.beta", 5);
+        AccountScopeKey betaSix = new AccountScopeKey("com.example.beta", 6);
+        store.saveAll(map(
+                alphaFive, accountBucket(5, "alpha-five", "pw-a5", "ta5"),
+                betaFive, accountBucket(5, "beta-five", "pw-b5", "tb5"),
+                betaSix, accountBucket(6, "beta-six", "pw-b6", "tb6")));
+
+        storage.failReadAfterWrite = true;
+        try {
+            store.removeUser(5);
+            fail("readback failure must not report a verified purge");
+        } catch (IOException expected) {
+            // The atomic commit may have happened, but success is not claimed
+            // until an independent readback succeeds.
+        }
+
+        CompositeAccountStore retry = new CompositeAccountStore(file, storage);
+        assertEquals(0, retry.removeUser(5));
+        assertNull(retry.get(alphaFive));
+        assertNull(retry.get(betaFive));
+        assertEquals("pw-b6", retry.get(betaSix).accounts.get(0).password);
+    }
+
     private static final class MemoryStorage implements CompositeAccountStore.Storage {
         byte[] bytes;
         boolean failNextWrite;
+        boolean failNextRead;
+        boolean failReadAfterWrite;
 
         MemoryStorage() {
         }
@@ -389,7 +474,11 @@ public class CompositeAccountStoreTest {
         }
 
         @Override
-        public byte[] read(File file) {
+        public byte[] read(File file) throws IOException {
+            if (failNextRead) {
+                failNextRead = false;
+                throw new IOException("synthetic readback failure");
+            }
             return bytes == null ? null : bytes.clone();
         }
 
@@ -400,6 +489,10 @@ public class CompositeAccountStoreTest {
                 throw new IOException("synthetic atomic write failure");
             }
             bytes = value.clone();
+            if (failReadAfterWrite) {
+                failReadAfterWrite = false;
+                failNextRead = true;
+            }
         }
     }
 }

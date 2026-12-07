@@ -51,6 +51,14 @@ public class BEnvironment {
         return new File(getSystemDir(), "accounts.conf");
     }
 
+    /**
+     * New package-scoped AccountManager state. This file is deliberately
+     * independent from legacy numeric-only accounts.conf.
+     */
+    public static File getAccountScopesConf() {
+        return new File(getSystemDir(), "account-scopes.bin");
+    }
+
     public static File getUserRegistryConf() {
         return new File(getSystemDir(), "user-registry.bin");
     }

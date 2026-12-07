@@ -1806,3 +1806,48 @@ Preservation:
 - Fork main, upstream main, VeyraVault main and PR #4 remain untouched.
 
 END JOB OWNER STORE LATEST SOURCE VERIFICATION PENDING
+
+
+======================================================================
+46. JOB OWNER STORE WRAPAROUND TEST AND EXACT CI PATH UPDATE
+Date: 2026-12-07
+
+Latest test source commit:
+37668370612e5505a8b90a7973f70cb6fd8ea3bf
+
+Test added:
+hostJobIdAllocatorWrapsWithoutReusingOccupiedIds()
+- Seeds a valid ledger with an occupied host ID.
+- Sets nextHostJobId to Integer.MAX_VALUE and recomputes the valid payload CRC.
+- Verifies one allocation at Integer.MAX_VALUE.
+- Verifies wrap to the reserved lower range skips the existing occupied ID
+  and allocates the next free ID.
+- Verifies all three host ID records remain distinct.
+
+Latest source test inventory:
+- 18 @Test methods in JobOwnerStoreTest.java. This is source inventory only,
+  not a report-derived execution count.
+
+Workflow configuration commit:
+52e5de93f2fdf4e9a8957a1150cef8e9d5eaa04d
+- Explicit path filters now include the exact JobOwnerStore.java and
+  JobOwnerStoreTest.java paths in addition to Bcore/** and Bcore/src/test/**.
+- This is trigger configuration only; it does not change Gradle tasks.
+
+Exact CI state:
+- Confirmed green baseline remains run 47899419978 on exact source head
+  537626b11c16683dd4d44631b4e0a33e2900611e.
+- Later Actions startup_failure run 47901033850 targets older source
+  a122e970fd603d656ade631eeb87a8c70c3971da, with no Job object and zero
+  Check Runs. It cannot verify later changes.
+- No workflow run or Check Suite exists for test commit 3766837... or workflow
+  commit 52e5de9... at record time.
+- The current exact source is therefore PENDING CI, not verified.
+
+Protected boundaries:
+- No Scheduler integration, Job cancellation, ProcessManager slot allocator,
+  real host/virtual Job, Clone process or device-private data was touched.
+- Fork main, upstream main, VeyraVault main and PR #4 remain unchanged.
+- No signing, release, upload, deployment or Telegram step ran.
+
+END JOB OWNER STORE WRAPAROUND PENDING CI

@@ -514,19 +514,7 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
 
     @Override
     public InstallResult installPackageAsUser(String file, InstallOption option, int userId) {
-        // USER_ALL is an install selector, not a virtual-user identity.
-        // Every concrete virtual ID must be durably admitted before mInstallLock.
-        if (userId != BUserHandle.USER_ALL) {
-            if (sUserManager.createUser(userId) == null) {
-                return new InstallResult().installError(
-                        "Virtual user admission failed; package install was not started.");
-            }
-        }
         synchronized (mInstallLock) {
-            if (userId != BUserHandle.USER_ALL && !sUserManager.exists(userId)) {
-                return new InstallResult().installError(
-                        "Virtual user is not ACTIVE; package install was rejected.");
-            }
             return installPackageAsUserLocked(file, option, userId);
         }
     }
@@ -662,9 +650,8 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
         InstallResult result = new InstallResult();
         File apkFile = null;
         try {
-            if (userId != BUserHandle.USER_ALL && !sUserManager.exists(userId)) {
-                return result.installError(
-                        "Virtual user is not ACTIVE; package install was rejected.");
+            if (!sUserManager.exists(userId)) {
+                sUserManager.createUser(userId);
             }
             if (option.isFlag(InstallOption.FLAG_URI_FILE)) {
                 apkFile = new File(BEnvironment.getCacheDir(), UUID.randomUUID().toString() + ".apk");

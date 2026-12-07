@@ -1851,3 +1851,41 @@ Protected boundaries:
 - No signing, release, upload, deployment or Telegram step ran.
 
 END JOB OWNER STORE WRAPAROUND PENDING CI
+
+
+======================================================================
+47. JOB OWNER STORE PROCESS-BOUNDARY AUDIT — INTEGRATION GATE
+Date: 2026-12-07
+
+Finding:
+- Static review of JobOwnerStore.java found FILE_LOCKS is a static
+  ConcurrentHashMap keyed by absolute path. It protects independent store
+  objects only within one JVM/process.
+- AtomicFileStorage makes file replacement atomic/recoverable but does not
+  serialize an entire read-modify-write transaction across Android processes.
+- The current 20-store-instance concurrency test runs in one Robolectric
+  process; it is not a two-process concurrency test.
+- JobOwnerStore is not connected to any production caller, so this is not
+  recorded as a live runtime race. It is a hard precondition for integration.
+
+Plan update committed first:
+- 3d10b94debb77e81064ee1e148662e8640e20268
+- docs/STAGE_9_44_C2_COORDINATOR_IMPLEMENTATION_PLAN_REV1_2026-12-07.txt
+- Addendum 9.T defines one authoritative owner process, private store ownership
+  in BJobManagerService, no direct store access from :pN or ProcessManager,
+  fail-closed behavior on owner-service unavailability, and additional
+  JOB-LOCK-04..06 acceptance criteria.
+- Multi-process direct access is prohibited unless a separate cross-process
+  transaction design and two-process contention/recovery suite are approved.
+
+Disposition:
+- Documentation-only audit update. No production source, scheduler,
+  ProcessManager, proxy callback or deletion-hook code changed.
+- No real Host or virtual Job, Clone, account/session/token data, or
+  device-private state was queried or changed.
+- Extended 18-test JobOwnerStore source suite remains PENDING exact-head CI.
+- The last exact-green Store source checkpoint remains
+  537626b11c16683dd4d44631b4e0a33e2900611e / run 47899419978.
+- Stage 9.44 C2.3 Jobs teardown remains NOT IMPLEMENTED / NOT VERIFIED.
+
+END JOB OWNER STORE PROCESS-BOUNDARY AUDIT

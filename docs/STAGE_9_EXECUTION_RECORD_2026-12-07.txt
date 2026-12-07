@@ -802,3 +802,60 @@ Current disposition:
   UNMERGED; no PR #4 or VeyraVault main operation is authorized here.
 
 END CURRENT EXACT-HEAD RECONCILIATION
+
+
+======================================================================
+28. STAGE 9.44 GATE-RECOVERY SOURCE IMPLEMENTATION — CI PENDING
+Date: 2026-12-07
+Requirement source: C2 coordinator plan Addendum 9.I.
+User approval: RECORDED for Stage 9.44, C0 REV68/Addendum 49 and Stage 9.10 REV6.
+
+Implementation commits on the isolated branch:
+- UserRegistryStore durable lifecycle readback:
+  e857175b28aa886ff782b4a32b3c129c26b341a8
+- BUserManagerService exact-gate recovery on coordinator IOException:
+  669b6d5dc8ee88c53b34c04cfd0e972f5be1f2e3
+- Synthetic recovery tests:
+  4e916755d7f48e5166da1b289ed48917451f7977
+
+Source behavior now present:
+- UserRegistryStore.isUserActiveFromStorage(userId) refreshes and decodes the
+  persisted registry before reporting ACTIVE; it does not rely on cached state.
+- BUserManagerService reopens only the exact target UserAdmissionGate when a
+  coordinator IOException occurs AND a fresh durable registry read proves the
+  target record is ACTIVE.
+- DELETING / DELETE_FAILED_RETRYABLE / DELETED / missing / unknown / corrupt /
+  unreadable registry states leave admission closed.
+- The original deletion error still propagates as RemoteException. Gate recovery
+  is not reported as deletion success and does not roll back journal progress.
+
+Added synthetic JUnit tests (in-memory fault storage and temporary fixtures):
+1. Initial ACTIVE -> DELETING journal commit failure preserves exact registry
+   bytes, proves durable ACTIVE, reopens target gate and leaves sibling gate
+   closed.
+2. Failure of a later progress commit after DELETING is durable keeps gate
+   closed and preserves the in-progress lifecycle state.
+3. Durable registry readback failure keeps gate closed.
+4. The tests use no real Clone, accounts.conf, credentials, token, Session,
+   notification or device-private data.
+
+Validation:
+- CI run: 47883247164 / job 146853388778.
+- Run event: push on the isolated Engine branch; run number 113.
+- Last observed state at record update: Gradle build/unit-test step IN_PROGRESS;
+  final conclusion not yet available.
+- Therefore implementation state is SOURCE PRESENT / READBACK CONFIRMED /
+  EXACT-HEAD CI PENDING / NOT YET VERIFIED.
+- Do not mark the new tests as passed until the run concludes SUCCESS and the
+  clean-worktree step also succeeds.
+- No emulator/physical-device instrumentation was run by this CI workflow.
+
+Unchanged boundaries:
+- No Fork main or upstream main writes.
+- No VeyraVault main or PR #4 modifications; PR #4 remains OPEN / DRAFT.
+- No artifact upload, signing, Release, deployment or Telegram action.
+- C2.3 remains incomplete and the production deletion coordinator still
+  fails closed at missing subsystem hooks; no successful Clone deletion claim.
+- Stage 9.10 37-case contractual acceptance mapping remains incomplete.
+
+END GATE-RECOVERY SOURCE IMPLEMENTATION CHECKPOINT

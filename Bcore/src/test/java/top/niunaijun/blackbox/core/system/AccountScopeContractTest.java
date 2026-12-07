@@ -11,6 +11,8 @@ import org.robolectric.annotation.Config;
 
 import top.niunaijun.blackbox.core.system.accounts.AccountScope;
 import top.niunaijun.blackbox.core.system.accounts.AccountScopeKey;
+import top.niunaijun.blackbox.core.system.accounts.AccountScopeOptions;
+import top.niunaijun.blackbox.core.system.accounts.AccountScopeResolver;
 import top.niunaijun.blackbox.core.system.ProcessRecord;
 
 import static org.junit.Assert.*;

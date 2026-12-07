@@ -891,7 +891,7 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         BUserAccounts userAccounts = getUserAccounts(scope);
         if (userAccounts == null)
             return false;
-        return updateLastAuthenticatedTime(userAccounts, account);
+        return updateLastAuthenticatedTime(scope, userAccounts, account);
     }
 
     @Override
@@ -1776,7 +1776,7 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
                     boolean accountPresent = isAccountPresentInScope(
                             mScope, mAccountName, mAccountType);
                     if (needUpdate && accountPresent) {
-                        updateLastAuthenticatedTime(mAccounts, new Account(mAccountName, mAccountType));
+                        updateLastAuthenticatedTime(mScope, mAccounts, new Account(mAccountName, mAccountType));
                     }
                     if (mAuthDetailsRequired) {
                         long lastAuthenticatedTime = -1;
@@ -1946,9 +1946,18 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
     }
 
 
-    private boolean updateLastAuthenticatedTime(BUserAccounts userAccounts, Account account) {
-        userAccounts.updateLastAuthenticatedTime(account);
-        return true;
+    private boolean updateLastAuthenticatedTime(AccountScope scope,
+                                                 BUserAccounts userAccounts, Account account) {
+        if (scope == null || userAccounts == null || account == null) {
+            return false;
+        }
+        return commitScopeMutation(scope, userAccounts, bucket -> {
+            if (bucket.getAccount(account) == null) {
+                return false;
+            }
+            bucket.updateLastAuthenticatedTime(account);
+            return true;
+        });
     }
 
     private String getCallingPackageName() {

@@ -192,6 +192,106 @@ public class UserRegistryStoreTest {
     }
 
     @Test
+    public void crashAfterDurableReservationBurnsIdAcrossRestart() throws Exception {
+        File file = registryFile("registry-crash-window.bin");
+        UserRegistryStore beforeCrash = new UserRegistryStore(file);
+        beforeCrash.loadOrMigrate(Collections.<Integer>emptyList(),
+                Collections.<Integer>emptyList());
+
+        int reserved = beforeCrash.reserveNextUserId();
+        assertEquals(0, reserved);
+        assertEquals(BUserLifecycleState.PROVISIONING,
+                beforeCrash.getRecord(reserved).lifecycleCode);
+
+        // Simulate process death before user.conf creation / ACTIVE promotion.
+        UserRegistryStore afterRestart = new UserRegistryStore(file);
+        afterRestart.loadOrMigrate(Collections.<Integer>emptyList(),
+                Collections.<Integer>emptyList());
+        assertFalse(afterRestart.isUserActive(reserved));
+        assertEquals(1, afterRestart.reserveNextUserId());
+        assertEquals(1, afterRestart.getHighWaterUserId());
+    }
+
+    @Test
+    public void malformedMagicTruncatedPayloadAndUnknownLifecycleFailClosed() throws Exception {
+        File file = registryFile("registry-invalid-structure.bin");
+        UserRegistryStore bootstrap = new UserRegistryStore(file);
+        bootstrap.loadOrMigrate(Arrays.asList(3), Collections.<Integer>emptyList());
+        byte[] valid = readFile(file);
+
+        byte[] badMagic = valid.clone();
+        badMagic[0] ^= 0x7f;
+        writeFile(file, badMagic);
+        assertRegistryRejected(file);
+
+        byte[] truncated = Arrays.copyOf(valid, valid.length - 1);
+        writeFile(file, truncated);
+        assertRegistryRejected(file);
+
+        // Header is 20 bytes. A one-record payload starts with high-water,
+        // next operation sequence and count, followed by userId/lifecycle.
+        byte[] unknownLifecycle = valid.clone();
+        unknownLifecycle[43] = 0x7f;
+        updatePayloadCrc(unknownLifecycle);
+        writeFile(file, unknownLifecycle);
+        assertRegistryRejected(file);
+    }
+
+    @Test
+    public void deletionOperationIdsAreMonotonicAcrossUsersAndRestart() throws Exception {
+        File file = registryFile("registry-operation-sequence.bin");
+        UserRegistryStore store = new UserRegistryStore(file);
+        store.loadOrMigrate(Arrays.asList(1, 2, 3), Collections.<Integer>emptyList());
+
+        UserRegistryStore.DeletionOperation first = store.beginDeletion(1);
+        UserRegistryStore.DeletionOperation second = store.beginDeletion(2);
+        assertEquals(first.operationId + 1L, second.operationId);
+        assertTrue(first.operationId > 0L);
+        assertTrue(second.operationId > first.operationId);
+
+        UserRegistryStore restarted = new UserRegistryStore(file);
+        restarted.loadOrMigrate(Arrays.asList(1, 2, 3), Collections.<Integer>emptyList());
+        UserRegistryStore.DeletionOperation third = restarted.beginDeletion(3);
+        assertEquals(second.operationId + 1L, third.operationId);
+    }
+
+    @Test
+    public void retryableDeletionRequiresErrorAndCannotClaimVerifiedStage() throws Exception {
+        UserRegistryStore store = new UserRegistryStore(
+                registryFile("registry-retry-validation.bin"));
+        store.loadOrMigrate(Arrays.asList(5), Collections.<Integer>emptyList());
+        UserRegistryStore.DeletionOperation started = store.beginDeletion(5);
+
+        try {
+            store.markDeletionRetryable(5, started.operationId,
+                    BUserDeletionResult.STAGE_PROCESSES_STOPPED, "",
+                    Arrays.asList("process-manager"));
+            fail("empty error code must be rejected");
+        } catch (IllegalArgumentException expected) {
+            // Expected.
+        }
+
+        try {
+            store.markDeletionRetryable(5, started.operationId,
+                    BUserDeletionResult.STAGE_VERIFIED, "POSTCONDITION_FAILED",
+                    Arrays.asList("filesystem"));
+            fail("retryable status cannot claim VERIFIED");
+        } catch (IllegalArgumentException expected) {
+            // Expected.
+        }
+
+        assertTrue(store.markDeletionRetryable(5, started.operationId,
+                BUserDeletionResult.STAGE_PROCESSES_STOPPED, "STOP_FAILED",
+                Arrays.asList("process-manager")));
+        UserRegistryStore.UserRecordSnapshot record = store.getRecord(5);
+        assertEquals(BUserLifecycleState.DELETE_FAILED_RETRYABLE, record.lifecycleCode);
+        assertEquals("STOP_FAILED", record.errorCode);
+        assertFalse(record.failureHistory.isEmpty());
+        assertTrue(record.createdAtMillis > 0L);
+        assertTrue(record.updatedAtMillis >= record.createdAtMillis);
+    }
+
+    @Test
     public void concurrentIndependentStoreInstancesNeverReturnDuplicateIds() throws Exception {
         File file = registryFile("registry-concurrent.bin");
         UserRegistryStore bootstrap = new UserRegistryStore(file);
@@ -240,6 +340,26 @@ public class UserRegistryStoreTest {
         after.loadOrMigrate(Collections.<Integer>emptyList(),
                 Collections.<Integer>emptyList());
         assertEquals(workers * perWorker - 1, after.getHighWaterUserId());
+    }
+
+    private void assertRegistryRejected(File file) throws Exception {
+        try {
+            new UserRegistryStore(file).loadOrMigrate(
+                    Collections.<Integer>emptyList(),
+                    Collections.<Integer>emptyList());
+            fail("invalid registry must be rejected");
+        } catch (IOException expected) {
+            // Expected fail-closed behavior.
+        }
+    }
+
+    private static void updatePayloadCrc(byte[] bytes) {
+        java.util.zip.CRC32 crc = new java.util.zip.CRC32();
+        crc.update(bytes, 20, bytes.length - 20);
+        long value = crc.getValue();
+        for (int i = 0; i < 8; i++) {
+            bytes[19 - i] = (byte) (value >>> (i * 8));
+        }
     }
 
     private static byte[] readFile(File file) throws IOException {

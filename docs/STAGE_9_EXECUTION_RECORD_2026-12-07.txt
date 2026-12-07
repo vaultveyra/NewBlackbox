@@ -542,3 +542,66 @@ Acceptance boundary:
   verified. No actual user deletion was performed during this work.
 
 END OF CURRENT EXECUTION UPDATE
+
+
+24. STAGE 9.44 C2.1 — VERIFIED EXACT-HEAD SOURCE/CI CHECKPOINT
+Date: 2026-12-07
+Exact tested head: 7079a512be1df057c022cfd9b9dd80db684e4ce5
+Plan document commit: f0707fca546a20832d82c0ec2ef5350ee72ada70
+Source implementation commit: 26e015354ce0ef4d8336df0bae0d2d77cf6f6711
+Fail-closed Pms delete entrypoint commit: 7079a512be1df057c022cfd9b9dd80db684e4ce5
+CI run: 47854598124
+CI job: 146752249940
+Result: SUCCESS
+Gradle log: BUILD SUCCESSFUL in 2m 34s; 130 actionable tasks.
+
+Source changes:
+- FileUtils.deleteDirVerifiedUnderRoot(File, File) added. It requires a strict
+  descendant target, rejects canonical path changes/symlink traversal, rejects
+  null directory listings and unsuccessful deletes, verifies final absence,
+  and treats an already-absent target as idempotent success.
+- RemoveUserExecutor verifies CE, DE, external app-data and per-user OBB paths
+  within their respective user roots and propagates negative results.
+- RemoveAppExecutor verifies package-code removal within the app root.
+- BPackageManagerService.uninstallPackageAsUser is serialized through
+  mInstallLock while mPackages is held only for short snapshots/publication.
+  Process termination and filesystem cleanup run without the package-map lock.
+  Failed executors stop the path; BPackageSettings.save() failure restores the
+  previous in-memory user-state and throws rather than reporting completion.
+- deleteUserForLifecycle(int) snapshots package names before slow work and
+  verifies no package user-state remains after per-user cleanup.
+- Direct IBPackageManagerService.deleteUser(int) now fails closed. It cannot
+  bypass the UserManager lifecycle/coordinator. BUserManagerService still needs
+  the C2 result-bearing coordinator replacement; this fail-closed gate may
+  cause the old path to return a RemoteException, by design, until C2.2 lands.
+- Added FileUtilsDeletionTest with five synthetic cases: missing target,
+  recursive success, out-of-root rejection, root-self rejection and symlink
+  non-traversal.
+
+Successful CI tasks:
+- :Bcore:testDebugUnitTest
+- :app:testDebugUnitTest
+- :Bcore:assembleDebug
+- :app:assembleDebug
+- :app:assembleDebugAndroidTest
+- :black-reflection:assemble
+- :compiler:assemble
+- Native builds arm64-v8a and armeabi-v7a
+- Final git status --porcelain clean check
+
+Warnings observed: pre-existing duplicate manifest permissions and Gradle /
+Kotlin deprecation/unused warnings. No build/test failure resulted.
+No Android emulator or physical-device lifecycle test was run. The
+instrumentation APK was compiled only. No artifact upload, signing, Release,
+deployment or Telegram action ran.
+
+C2 status after this checkpoint:
+- C2.1 package/storage result propagation and lock inversion remediation:
+  SOURCE PRESENT / EXACT-HEAD CI VERIFIED.
+- C2.2 typed UserManager deletion API + journal coordinator + restart/retry:
+  NOT IMPLEMENTED.
+- C2.3 Activity/ActiveServices/UserSpace/Jobs/Location/Accounts/Notifications/
+  process-drain/host metadata and shortcut cleanup hooks:
+  NOT COMPLETE.
+- Stage 9.44 T1-T100: NOT RUN as an integrated deletion suite.
+- Do not use any real profile or account data for acceptance tests.

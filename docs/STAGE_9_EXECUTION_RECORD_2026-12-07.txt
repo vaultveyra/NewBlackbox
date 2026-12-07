@@ -1460,3 +1460,52 @@ Verification:
 - Worktree-clean check passed on exact test head.
 
 END ACC-DEL-11 GREEN ACCEPTANCE
+
+
+======================================================================
+39. JOB PROXY SLOT / COLD-CALLBACK / FALLBACK HAZARD AUDIT
+Date: 2026-12-07
+Reviewed branch: veyra/stage-9-10-9-44-implementation
+Review type: read-only source audit; no Jobs source changed.
+
+New findings:
+- ProxyJobService$P0..P49 are declared in AndroidManifest with dedicated
+  android:process values :p0..:p49.
+- BJobManagerService binds each rewritten JobInfo.service to the component
+  corresponding to ProcessRecord.bpid.
+- BProcessManagerService.getUsingBPidL sees currently running :pN processes
+  only; it has no pending-Job reservation input. A scheduled Job can therefore
+  retain a component whose bpid is later reused after the original virtual
+  process dies.
+- AppJobServiceDispatcher callback lookup starts with current processName and
+  JobParameters.jobId. Before BActivityThread has AppConfig,
+  getAppProcessName() can be null and getUserId() defaults to 0. Cold/restarted
+  JobService callbacks require reverse lookup from hostJobId before trusting
+  process-local identity.
+- IJobServiceProxy.Schedule/Enqueue have raw host Scheduler fallback paths
+  when virtual translation fails.
+- IJobServiceProxy.Cancel can forward the caller's original ID when scoped
+  translation fails.
+- IJobServiceProxy.CancelAll invokes host cancelAll(), which is global to the
+  host app's JobScheduler namespace and can cancel sibling/host jobs. The
+  service-side cancelAll implementation is currently a no-op, so it does not
+  constrain that global effect.
+
+Governance:
+- C2 plan Addendum 9.Q was appended before any Jobs source change.
+- It freezes process-slot pinning/reservation, cold callback bootstrap from
+  hostJobId, two-phase schedule/cancel with independent JobScheduler readback,
+  strict owner validation, and no raw-host fallback.
+- Jobs source remains unchanged in this checkpoint.
+
+Impact:
+- Changing only BJobManagerService's map key is insufficient.
+- A complete hook requires coordination across BJobManagerService,
+  BProcessManagerService slot allocation, JobScheduler hook forwarding,
+  JobRecord identity, AppJobServiceDispatcher callback translation and the
+  manifest-bound proxy process slots.
+- Until those boundaries are implemented and tested, the coordinator must
+  report the Jobs hook as retryable/not implemented; no real user Job is
+  scheduled, cancelled or rekeyed during this audit.
+
+END JOB PROXY SLOT SOURCE AUDIT

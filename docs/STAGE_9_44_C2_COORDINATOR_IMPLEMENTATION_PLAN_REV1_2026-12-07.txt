@@ -265,3 +265,44 @@ C2.3 remains unimplemented/untested as a complete stage. Exact blockers:
 Do not mark a C2.3 stage complete based on map removal alone. No SUCCESS until
 each hook has independent postcondition readback.
 END UPDATE
+
+
+======================================================================
+8. C2.3 LOCATION SUBSYSTEM IMPLEMENTATION SLICE — PRE-SOURCE FREEZE
+Date: 2026-12-07
+======================================================================
+Objective: implement only an exact-user fake-location configuration/listener
+purge hook. It must not be used to claim overall Stage 9.44 success.
+
+Required code behavior:
+- LocationRecord has a cancellation flag, worker FutureTask and completion latch.
+- Listener-map membership and removal are synchronized. Binder death and
+  removeUpdates both cancel the exact record; stale/dead Binder entries can
+  still be removed.
+- Worker terminates on cancellation, Binder death, record replacement or
+  user lifecycle != ACTIVE. Null/no-change location sleeps; no busy-spin.
+- Posted callback rechecks that the exact record is still registered and user
+  remains ACTIVE before delivering.
+- removeUserForDeletion(userId, timeout) removes only that user's listeners,
+  waits for each worker's FutureTask completion, removes only
+  mLocationConfigs[userId], and persists the resulting config.
+- fake-location.conf save serializes a locked snapshot to Parcel bytes, then
+  releases config locks before AtomicFile I/O. It returns a boolean and
+  mutators propagate persistence failure instead of claiming success.
+- If persistence fails after removing the bucket, restore the previous
+  in-memory user bucket and report failure. Global config and sibling users
+  remain unchanged.
+- Independent readback parses fake-location.conf to ensure target user bucket
+  is absent before the hook returns success.
+
+Mandatory synthetic acceptance:
+- listener task exits after cancellation without a hot loop;
+- a null location does not busy-spin;
+- callback queued before deletion is suppressed after cancellation/lifecycle gate;
+- Binder death removes/cancels the exact listener;
+- deletion of U removes only U listener/config; V and global config remain;
+- AtomicFile write failure restores the in-memory bucket;
+- save readback verifies absence and preserves sibling records;
+- duplicate remove is idempotent.
+Until all tests and exact-head CI pass, Stage 4 returns a retryable failure.
+END LOCATION SLICE PLAN

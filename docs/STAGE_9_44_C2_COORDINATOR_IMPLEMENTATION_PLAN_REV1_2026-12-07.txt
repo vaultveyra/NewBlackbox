@@ -203,3 +203,28 @@ C2.3 remains a hard gate. A missing Activity/Job/Location/Account/notification/
 process/storage/host-metadata/shortcut hook blocks SUCCESS and remains an
 explicit retryable failure until implemented and tested.
 END UPDATE
+
+
+======================================================================
+6. C2.2 RESULT API / COORDINATOR EXECUTION — 2026-12-07
+======================================================================
+Source commit tested: 49d6d10bfb22c41f4c7c56201df523a6f4bfc66b
+CI run 47856956287 / job 146760398782 — SUCCESS.
+Gradle: BUILD SUCCESSFUL in 2m 50s; 130 actionable tasks.
+
+The result-bearing AIDL method and strict legacy wrapper now exist. A
+Journal/StageExecutor coordinator starts/resumes an operation, persists
+progress after each verified hook, and records retryable failure rather than
+false success. Six coordinator tests pass as part of the full unit-test tasks.
+
+Production execution currently has only the process-stop stage implemented.
+All later runtime/subsystem/host hooks return STAGE_HOOK_NOT_IMPLEMENTED.
+Therefore the production API currently returns PARTIAL_RETRYABLE after the
+process stage; it deliberately cannot reach VERIFIED or DELETED. Do not call
+this full Stage 9.44 deletion or a production-ready successful deletion flow.
+
+C2.2 source/API exists; restart behavior after each stage and crash in the
+VERIFIED-before-DELETED window still require a dedicated explicit test and
+correction (tracked in the next source slice).
+
+END C2.2 CHECKPOINT

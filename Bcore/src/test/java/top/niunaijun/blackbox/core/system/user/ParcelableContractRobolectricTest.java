@@ -64,7 +64,8 @@ public class ParcelableContractRobolectricTest {
     }
 
     @Test
-    public void legacyUserAllRecordRemainsParcelableButIsNotAValidVirtualId() {
+    public void legacyUserAllRecordRemainsParcelableButIsNotAValidVirtualId()
+            throws Exception {
         BUserInfo legacySystemSelector = new BUserInfo();
         legacySystemSelector.id = -1;
         legacySystemSelector.status = BUserStatus.ENABLE;

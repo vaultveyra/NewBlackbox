@@ -379,3 +379,30 @@ E. Non-actions
   attempt to complete unrelated C2.3 subsystems in this source slice.
 
 END LOCATION IMPLEMENTATION FREEZE
+
+
+----------------------------------------------------------------------
+9.F CALLBACK / DELETE LINEARIZATION REFINEMENT
+----------------------------------------------------------------------
+A source review identified the check-then-notify race in a queued location
+callback. A read-only ACTIVE check followed by notification is not sufficient:
+the ACTIVE -> DELETING transition could commit between the check and delivery.
+
+Required linearization:
+- Worker threads may read the user lifecycle without acquiring the admission
+  monitor, because deletion must be able to cancel and drain those workers.
+- The posted callback MUST acquire UserAccess.withActiveUser(userId, action)
+  around both exact listener-record revalidation and the Binder notification.
+- Deletion acquires the same lifecycle-admission monitor before journal
+  beginDeletion/DELETING. Thus a callback admitted first completes before the
+  deletion transition; a deletion admitted first causes the callback to fail
+  closed after the lock is released.
+- Do not hold mListenerLock during notification. Acquire it only for the
+  same-record membership check, release it, then notify while still inside the
+  lifecycle gate.
+- RemoteException removes/cancels only the exact listener record. Inactive,
+  cancelled or replaced records are silently suppressed.
+- The queued-callback test must exercise this gate, not only a direct isActive
+  check. This refinement is mandatory before marking the location hook verified.
+
+END CALLBACK LINEARIZATION REFINEMENT

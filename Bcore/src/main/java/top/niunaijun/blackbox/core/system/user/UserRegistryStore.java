@@ -125,6 +125,12 @@ public final class UserRegistryStore {
 
             State loaded = decode(existing);
             boolean changed = false;
+
+            // Preserve IDs admitted by an older app build after the first
+            // registry migration. A verified user.conf record above the
+            // current high-water mark is authoritative evidence of an
+            // existing legacy identity; directory evidence only burns the ID
+            // and never creates an ACTIVE user record.
             if (legacyUserIds != null) {
                 for (Integer id : legacyUserIds) {
                     if (id == null || id < 0) {
@@ -136,10 +142,28 @@ public final class UserRegistryStore {
                         loaded.records.put(id, record.withLifecycle(
                                 BUserLifecycleState.ACTIVE));
                         changed = true;
+                    } else if (record == null && id > loaded.highWaterUserId) {
+                        long now = System.currentTimeMillis();
+                        loaded.highWaterUserId = id;
+                        loaded.records.put(id, new UserRecord(
+                                id, BUserLifecycleState.ACTIVE, 0L, now, now,
+                                BUserDeletionResult.STAGE_NONE, false, null,
+                                Collections.<String>emptyList(),
+                                Collections.<String>emptyList()));
+                        changed = true;
+                    }
+                }
+            }
+            if (discoveredDirectoryIds != null) {
+                for (Integer id : discoveredDirectoryIds) {
+                    if (id != null && id > loaded.highWaterUserId) {
+                        loaded.highWaterUserId = id;
+                        changed = true;
                     }
                 }
             }
             if (changed) {
+                validateState(loaded);
                 mStorage.writeAtomically(mFile, encode(loaded));
             }
             mState = loaded;

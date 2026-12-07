@@ -1509,3 +1509,38 @@ Impact:
   scheduled, cancelled or rekeyed during this audit.
 
 END JOB PROXY SLOT SOURCE AUDIT
+
+
+======================================================================
+40. DURABLE JOB OWNER LEDGER — STORE-ONLY DESIGN FROZEN
+Date: 2026-12-07
+
+Source review completed before implementation:
+- ProxyJobService process-slot pinning and cold callback bootstrap hazards are
+  frozen in Addendum 9.Q.
+- A simple BJobManagerService map-key change cannot repair cross-user host ID
+  collision, process slot reuse or cold callback ownership.
+- The next implementation increment is intentionally limited to a standalone
+  durable Job owner ledger with synthetic storage tests.
+
+Design:
+- New versioned binary store file in the Engine system directory, separate from
+  accounts.conf and the account/user registry stores.
+- Exact virtual owner key: (userId, packageName, processName, originalJobId).
+- Durable record contains unique hostJobId, exact owner fields, proxy bpid,
+  slotLeaseGeneration and lifecycle state.
+- AtomicFile + CRC32 + strict bounds/schema validation + independent readback.
+- Host ID allocation skips host JobScheduler IDs supplied by an external
+  pending-job snapshot; it never relies on a tuple hash.
+- Process slot lease is retained until all entries for that exact owner/generation
+  are removed only after host-side absence proof.
+- Store-only milestone must not be presented as working JobScheduler
+  virtualization or a complete C2.3 Jobs hook.
+
+Governance:
+- C2 plan Addendum 9.R was committed before source changes.
+- No JobScheduler API, real scheduled Job, ProcessManager allocator or proxy
+  callback was modified in this record.
+- No real Clone process or device state was touched.
+
+END DURABLE JOB OWNER LEDGER DESIGN CHECKPOINT

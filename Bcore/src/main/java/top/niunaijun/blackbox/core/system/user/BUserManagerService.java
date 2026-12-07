@@ -420,18 +420,33 @@ public class BUserManagerService extends IBUserManagerService.Stub implements IS
     static final class UserAdmissionGate {
         private boolean accepting = true;
         private int inFlight;
+        // A pre-admitted operation may make synchronous nested calls on the
+        // same thread after closure. New threads remain rejected.
+        private final HashMap<Thread, Integer> inFlightByThread = new HashMap<>();
 
         synchronized void enter() {
-            if (!accepting) {
+            Thread current = Thread.currentThread();
+            Integer owned = inFlightByThread.get(current);
+            if (!accepting && (owned == null || owned == 0)) {
                 throw new SecurityException("Virtual user admission is closed");
             }
             inFlight++;
+            inFlightByThread.put(current, owned == null ? 1 : owned + 1);
         }
 
         synchronized void leave() {
-            if (inFlight > 0) {
-                inFlight--;
+            Thread current = Thread.currentThread();
+            Integer owned = inFlightByThread.get(current);
+            if (owned == null || owned <= 0) {
+                throw new IllegalStateException(
+                        "Virtual user admission lease released by a non-owner thread");
             }
+            if (owned == 1) {
+                inFlightByThread.remove(current);
+            } else {
+                inFlightByThread.put(current, owned - 1);
+            }
+            inFlight--;
             if (inFlight == 0) {
                 notifyAll();
             }

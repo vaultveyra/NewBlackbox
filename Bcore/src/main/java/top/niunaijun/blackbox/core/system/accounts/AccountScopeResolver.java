@@ -31,24 +31,43 @@ public final class AccountScopeResolver {
             throw new SecurityException(
                     "AccountManager caller PID/UID is not a trusted live virtual process");
         }
-        if (requestedUserId != processSnapshot.virtualUserId) {
-            throw new SecurityException(
-                    "AccountManager requested user does not match authenticated caller scope");
-        }
-        if (!BUserManagerService.get().exists(processSnapshot.virtualUserId)) {
-            throw new SecurityException("Virtual profile is not ACTIVE");
-        }
-        if (!BPackageManagerService.get().isInstalled(
-                processSnapshot.packageName, processSnapshot.virtualUserId)) {
-            throw new SecurityException(
-                    "Caller package is not installed in its authenticated virtual profile");
-        }
-
         long operationId = NEXT_OPERATION_ID.incrementAndGet();
         if (operationId <= 0L) {
             throw new IllegalStateException("AccountManager operation ID sequence exhausted");
         }
-        return new AccountScope(processSnapshot, requestedUserId, operationId);
+        return createValidatedScope(
+                processSnapshot,
+                requestedUserId,
+                BUserManagerService.get().exists(processSnapshot.virtualUserId),
+                BPackageManagerService.get().isInstalled(
+                        processSnapshot.packageName, processSnapshot.virtualUserId),
+                operationId);
+    }
+
+    /**
+     * Pure validation seam shared by Binder entry and synthetic tests. A scope
+     * is never returned for an inactive user or an uninstalled caller package.
+     */
+    static AccountScope createValidatedScope(ProcessCallerSnapshot snapshot,
+                                             int requestedUserId,
+                                             boolean userActive,
+                                             boolean callerPackageInstalled,
+                                             long operationId) {
+        if (snapshot == null || !snapshot.isStructurallyValid()) {
+            throw new SecurityException("No trusted caller snapshot");
+        }
+        if (requestedUserId != snapshot.virtualUserId) {
+            throw new SecurityException(
+                    "AccountManager requested user does not match authenticated caller scope");
+        }
+        if (!userActive) {
+            throw new SecurityException("Virtual profile is not ACTIVE");
+        }
+        if (!callerPackageInstalled) {
+            throw new SecurityException(
+                    "Caller package is not installed in its authenticated virtual profile");
+        }
+        return new AccountScope(snapshot, requestedUserId, operationId);
     }
 
     public static boolean isCurrent(AccountScope scope) {

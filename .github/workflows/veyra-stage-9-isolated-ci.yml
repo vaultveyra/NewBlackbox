@@ -20,8 +20,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: veyra-stage-9-isolated-ci
-  cancel-in-progress: false
+  # Keep only the newest push for this branch. Older queued builds are
+  # cancelled instead of holding the branch's validation queue indefinitely.
+  group: veyra-stage-9-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-and-unit-tests:

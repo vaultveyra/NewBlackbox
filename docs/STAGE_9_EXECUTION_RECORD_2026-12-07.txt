@@ -605,3 +605,61 @@ C2 status after this checkpoint:
   NOT COMPLETE.
 - Stage 9.44 T1-T100: NOT RUN as an integrated deletion suite.
 - Do not use any real profile or account data for acceptance tests.
+
+
+25. STAGE 9.44 C2.2 — RESULT API / COORDINATOR EXACT-HEAD CHECKPOINT
+Exact tested source head: 49d6d10bfb22c41f4c7c56201df523a6f4bfc66b
+CI run: 47856956287
+CI job: 146760398782
+Result: SUCCESS
+Gradle: BUILD SUCCESSFUL in 2m 50s; 130 actionable tasks.
+
+Implemented:
+- New BUserDeletionCoordinator with Journal and StageExecutor contracts.
+- Coordinator begins or resumes the existing durable operationId and resumes
+  from the last committed stage; each completed stage is journaled only after
+  the stage executor returns verified success.
+- Failure or unavailable hook persists DELETE_FAILED_RETRYABLE and returns a
+  typed PARTIAL_RETRYABLE result; it never marks DELETED.
+- AIDL now exposes BUserDeletionResult deleteUserWithResult(int) while
+  retaining the legacy void deleteUser(int).
+- BUserManagerService.deleteUser(int) is now a strict wrapper: it throws
+  RemoteException for PARTIAL_RETRYABLE/NOT_FOUND/other nonterminal outcomes;
+  it no longer runs the legacy destructive method.
+- BUserManager exposes a result-bearing deleteUserWithResult wrapper and does
+  not retry blindly after DeadObjectException.
+- BProcessManagerService has a user-specific process stop-and-wait hook:
+  it removes caller PID admission before requesting process termination and
+  polls host process state with a bounded timeout. The coordinator uses this
+  only for STAGE_PROCESSES_STOPPED.
+
+Synthetic tests added:
+BUserDeletionCoordinatorTest: 6 tests — NOT_FOUND; full successful fake stage
+contract; stage failure -> durable retryable/no success; same-operation resume
+without rerunning completed stages; final readback failure; duplicate
+ALREADY_DELETED.
+Full test-source inventory now has nine files:
+- Bcore: 8 files (55 @Test methods from source inventory)
+- App: 1 file (4 @Test methods)
+- Total repository inventory: 59 @Test methods. Both Gradle unit-test tasks
+  passed on the exact head. This count is source annotation inventory and
+  does not replace the 37-case Stage 9.10 acceptance mapping or T1-T100.
+
+Known deliberate stop condition:
+- Production StageExecutor implements only STAGE_PROCESSES_STOPPED.
+- STAGE_RUNTIME_STOPPED and all later Stage 9.44 stages currently return
+  STAGE_HOOK_NOT_IMPLEMENTED, so an actual deleteUserWithResult request
+  progresses the journal and then returns PARTIAL_RETRYABLE. It cannot return
+  SUCCESS in this checkpoint.
+- No integrated Activity/ActiveServices/UserSpace, Jobs, Location listener,
+  composite AccountManager purge, Notification, CE/DE/external, host metadata
+  or Shortcut teardown has been verified through the coordinator.
+- No Stage_VERIFIED/DELETED production tombstone is reachable while those
+  hooks are absent. This is intentional fail-closed behavior.
+- Device/emulator runtime tests remain NOT RUN.
+
+CI tasks passed:
+:Bcore:testDebugUnitTest, :app:testDebugUnitTest, :Bcore:assembleDebug,
+:app:assembleDebug, :app:assembleDebugAndroidTest, :black-reflection:assemble,
+:compiler:assemble; native Debug arm64-v8a and armeabi-v7a; clean source-tree
+check. Artifact upload disabled; Signing/Release/Telegram not invoked.

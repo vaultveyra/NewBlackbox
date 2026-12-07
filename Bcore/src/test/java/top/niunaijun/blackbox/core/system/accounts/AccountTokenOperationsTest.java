@@ -25,6 +25,7 @@ public class AccountTokenOperationsTest {
         Account primary = new Account("primary", "synthetic.type");
         BAccount primaryEntry = bucket.addAccount(primary);
         primaryEntry.authTokens.put("access", "same-secret-value");
+        primaryEntry.authTokens.put("legacy-access", "same-secret-value");
         primaryEntry.authTokens.put("refresh", "refresh-secret");
         primaryEntry.accountUserData.put("note", "same-secret-value");
 
@@ -39,6 +40,8 @@ public class AccountTokenOperationsTest {
 
         assertEquals(Arrays.asList(primary), matched);
         assertFalse(primaryEntry.authTokens.containsValue("same-secret-value"));
+        assertNull(primaryEntry.authTokens.get("access"));
+        assertNull(primaryEntry.authTokens.get("legacy-access"));
         assertEquals("refresh-secret", primaryEntry.authTokens.get("refresh"));
         assertEquals("same-secret-value", primaryEntry.accountUserData.get("note"));
         assertEquals("same-secret-value", otherEntry.authTokens.get("access"));

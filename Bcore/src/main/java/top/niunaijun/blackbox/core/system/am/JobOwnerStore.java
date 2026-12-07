@@ -2,6 +2,8 @@ package top.niunaijun.blackbox.core.system.am;
 
 import androidx.core.util.AtomicFile;
 
+import top.niunaijun.blackbox.proxy.ProxyManifest;
+
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
@@ -41,7 +43,7 @@ public final class JobOwnerStore {
     private static final int MAX_IDENTITY_BYTES = 1024;
     private static final int MIN_HOST_JOB_ID = 1_000_000_000;
     private static final int MAX_HOST_JOB_ID = Integer.MAX_VALUE;
-    private static final int MAX_PROXY_BPID = 50;
+    private static final int MAX_PROXY_BPID = ProxyManifest.FREE_COUNT;
 
     public static final int STATE_RESERVED = 1;
     public static final int STATE_ACTIVE = 2;

@@ -869,3 +869,56 @@ Acceptance:
   device/Binder validation.
 
 END COMPOSITE MATERIALIZATION ADMISSION BARRIER
+
+
+----------------------------------------------------------------------
+9.N RE-ENTRANT IN-FLIGHT LEASE OWNERSHIP
+----------------------------------------------------------------------
+
+Source-audited nested-call sequence:
+- The base Session callback wrapper acquires a per-user admission lease.
+- The Session subclass may synchronously persist an auth token or update
+  last-authenticated metadata, which calls commitScopeMutation and requests
+  another lease on the same user from the same Java thread.
+- Deletion may close admission after the outer callback acquired its lease but
+  before that nested mutation requests its own lease.
+- A simple accepting=false check rejects that nested call even though it is
+  part of the already-admitted operation. The outer callback is then aborted
+  while deletion waits for its in-flight lease.
+
+Normative rule:
+1. UserAdmissionGate tracks in-flight lease ownership by Java thread in
+   addition to the global in-flight count.
+2. Once admission closes, a thread that already owns at least one lease for
+   this exact user may take nested/re-entrant leases until its outermost lease
+   is released. This allows a previously admitted callback to finish all
+   synchronous nested writes before deletion crosses the journal boundary.
+3. A thread with no existing lease for the target user must always be rejected
+   after close, including another Binder callback thread and sibling process.
+4. Every enter/leave pair is counted per thread and globally; unmatched leave
+   is an invariant violation and must not decrement another thread's lease.
+5. The gate monitor is held only while changing accepting / ownership / inFlight
+   counters. No operation, Binder call, disk I/O or wait outside closeAndDrain
+   may execute under the monitor.
+6. Reopening after an initial journal failure still requires the separate
+   durable ACTIVE readback contract in Addendum 9.I; nested leases do not
+   reopen admission to unrelated threads.
+
+Required synthetic tests:
+- LEASE-REENTRANT-01: an owner thread enters, deletion closes the gate, then
+  the owner thread takes and releases a nested lease successfully; the deletion
+  drain still waits until the owner's outer lease is released.
+- LEASE-REENTRANT-02: while the gate is closed and another thread owns an
+  in-flight lease, a fresh thread is rejected and cannot change the count.
+- LEASE-REENTRANT-03: after all leases drain, unmatched leave cannot consume
+  another thread's count; a reopened gate admits a fresh thread normally.
+- LEASE-REENTRANT-04: Session callback -> nested auth-token commit uses one
+  exact-user in-flight ownership chain and finishes before DELETING persists.
+
+Acceptance:
+- Gate source review and LEASE-REENTRANT-01..04 tests pass on exact head.
+- Existing GATE-RECOVERY, AccountScopeAdmission and Session callback tests
+  remain green.
+- No thread may join another thread's lease by numeric userId alone.
+
+END RE-ENTRANT IN-FLIGHT LEASE OWNERSHIP

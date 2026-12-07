@@ -687,7 +687,7 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
             }
 
             @Override
-            public void onResult(Bundle result) {
+            protected void handleResultInScope(Bundle result) {
                 if (result != null) {
                     String authToken = result.getString(AccountManager.KEY_AUTHTOKEN);
                     if (authToken != null) {
@@ -732,7 +732,7 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
 
                     }
                 }
-                super.onResult(result);
+                super.handleResultInScope(result);
             }
         }.bind();
     }
@@ -890,14 +890,14 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
             }
 
             @Override
-            public void onResult(Bundle result) {
+            protected void handleResultInScope(Bundle result) {
                 if (result != null) {
                     String label = result.getString(AccountManager.KEY_AUTH_TOKEN_LABEL);
                     Bundle bundle = new Bundle();
                     bundle.putString(AccountManager.KEY_AUTH_TOKEN_LABEL, label);
-                    super.onResult(bundle);
+                    super.handleResultInScope(bundle);
                 } else {
-                    super.onResult(result);
+                    super.handleResultInScope(result);
                 }
             }
         }.bind();
@@ -1427,7 +1427,7 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         }
 
         @Override
-        public void onResult(Bundle result) {
+        protected void handleResultInScope(Bundle result) {
             if (result != null && result.containsKey(AccountManager.KEY_BOOLEAN_RESULT)
                     && !result.containsKey(AccountManager.KEY_INTENT)) {
                 final boolean removalAllowed = result.getBoolean(AccountManager.KEY_BOOLEAN_RESULT);
@@ -1452,7 +1452,7 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
                     }
                 }
             }
-            super.onResult(result);
+            super.handleResultInScope(result);
         }
     }
 
@@ -1519,7 +1519,7 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         }
 
         @Override
-        public void onResult(Bundle result) {
+        protected void handleResultInScope(Bundle result) {
             if (!isScopeCurrent()) {
                 onError(AccountManager.ERROR_CODE_REMOTE_EXCEPTION,
                         "AccountScope is stale or no longer ACTIVE");
@@ -1819,12 +1819,23 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         }
 
         void bind() {
-            if (Log.isLoggable(TAG, Log.VERBOSE)) {
-                Log.v(TAG, "initiating bind to authenticator type " + mAccountType);
-            }
-            if (!bindToAuthenticator(mAccountType)) {
-                Log.d(TAG, "bind attempt failed for " + toDebugString());
-                onError(AccountManager.ERROR_CODE_REMOTE_EXCEPTION, "bind failure");
+            try {
+                boolean bound = BUserManagerService.get().withActiveUser(
+                        mScope.key.virtualUserId, () -> {
+                            if (!isScopeCurrent()) {
+                                return false;
+                            }
+                            if (Log.isLoggable(TAG, Log.VERBOSE)) {
+                                Log.v(TAG, "initiating bind to authenticator type " + mAccountType);
+                            }
+                            return bindToAuthenticator(mAccountType);
+                        });
+                if (!bound) {
+                    Log.d(TAG, "bind attempt failed for " + toDebugString());
+                    onError(AccountManager.ERROR_CODE_REMOTE_EXCEPTION, "bind failure");
+                }
+            } catch (Exception rejected) {
+                cancelForUserDeletion();
             }
         }
 
@@ -1840,18 +1851,25 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         }
 
         @Override
-        public void onServiceConnected(ComponentName name, IBinder service) {
-            if (!isScopeCurrent()) {
-                onError(AccountManager.ERROR_CODE_REMOTE_EXCEPTION,
-                        "AccountScope expired before authenticator connection");
-                return;
-            }
-            mAuthenticator = IAccountAuthenticator.Stub.asInterface(service);
+        public final void onServiceConnected(ComponentName name, IBinder service) {
             try {
-                run();
-            } catch (RemoteException e) {
-                onError(AccountManager.ERROR_CODE_REMOTE_EXCEPTION,
-                        "remote exception");
+                BUserManagerService.get().withActiveUser(
+                        mScope.key.virtualUserId, () -> {
+                            if (!isScopeCurrent()) {
+                                throw new SecurityException(
+                                        "AccountScope expired before authenticator connection");
+                            }
+                            mAuthenticator = IAccountAuthenticator.Stub.asInterface(service);
+                            try {
+                                run();
+                            } catch (RemoteException e) {
+                                onError(AccountManager.ERROR_CODE_REMOTE_EXCEPTION,
+                                        "remote exception");
+                            }
+                            return null;
+                        });
+            } catch (Exception rejected) {
+                cancelForUserDeletion();
             }
         }
 
@@ -1890,7 +1908,29 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         }
 
         @Override
-        public void onResult(Bundle result) {
+        public final void onResult(Bundle result) {
+            if (mTerminal.get()) {
+                return;
+            }
+            try {
+                BUserManagerService.get().withActiveUser(
+                        mScope.key.virtualUserId, () -> {
+                            if (!isScopeCurrent()) {
+                                throw new SecurityException(
+                                        "AccountScope expired before callback processing");
+                            }
+                            handleResultInScope(result);
+                            return null;
+                        });
+            } catch (Exception rejected) {
+                // A closed/retired profile is being deleted or has lost its
+                // admission; cancellation closes this exact session once.
+                cancelForUserDeletion();
+            }
+        }
+
+        @Override
+        protected void handleResultInScope(Bundle result) {
             if (!isScopeCurrent()) {
                 onError(AccountManager.ERROR_CODE_REMOTE_EXCEPTION, "AccountScope expired during callback");
                 return;

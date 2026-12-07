@@ -24,4 +24,14 @@ class ViewPagerAdapter(appCompatActivity: AppCompatActivity) : FragmentStateAdap
         return fragmentList[position]
     }
 
+    override fun getItemId(position: Int): Long {
+        return ProfilePageIdentity.stableItemId(fragmentList[position].userID)
+    }
+
+    override fun containsItem(itemId: Long): Boolean {
+        return fragmentList.any {
+            ProfilePageIdentity.stableItemId(it.userID) == itemId
+        }
+    }
+
 }

@@ -663,3 +663,58 @@ CI tasks passed:
 :app:assembleDebug, :app:assembleDebugAndroidTest, :black-reflection:assemble,
 :compiler:assemble; native Debug arm64-v8a and armeabi-v7a; clean source-tree
 check. Artifact upload disabled; Signing/Release/Telegram not invoked.
+
+
+26. STAGE 9.44 CRASH-RECOVERY / PROCESS ADMISSION HARDENING — VERIFIED
+Exact tested head: d2b7ad6fbd6954597805de4137bf63eee31fe066
+CI run: 47858906517
+CI job: 146767334764
+Result: SUCCESS
+Gradle: BUILD SUCCESSFUL in 3m 42s; 130 actionable tasks.
+
+Source corrections:
+- Coordinator accepts DELETING + STAGE_VERIFIED, re-runs independent postcondition
+  readback and finishes only the DELETED tombstone; it does not replay
+  destructive stages after the VERIFIED journal point.
+- If replay verification fails after STAGE_VERIFIED, it fails closed and leaves
+  the durable operation nonterminal; it does not regress VERIFIED to retryable.
+- Two synthetic tests added:
+  * restart after VERIFIED performs only readback/tombstone (no stages rerun);
+  * failed replay verification never regresses a VERIFIED journal.
+- startProcessLocked revalidates ACTIVE lifecycle while holding mProcessLock,
+  closing the ApplicationInfo-read vs ACTIVE->DELETING admission race.
+- Process stop/wait keeps exact ProcessRecords in mProcessMap until host PID
+  and Binder endpoint death are verified, preserving retry identity after a
+  timeout. Unknown/untracked proxy process state fails closed.
+
+Current unit test-source inventory at exact head:
+- Bcore: 8 files / 57 @Test methods
+- App: 1 file / 4 @Test methods
+- Total: 9 files / 61 @Test methods.
+The two Gradle unit-test tasks both passed. This is an annotation inventory,
+not the formal 37-case Stage 9.10 mapping or Stage 9.44 T1-T100 acceptance.
+
+Build tasks: :Bcore:testDebugUnitTest, :app:testDebugUnitTest,
+:Bcore:assembleDebug, :app:assembleDebug, :app:assembleDebugAndroidTest,
+:black-reflection:assemble, :compiler:assemble; native Debug builds for
+arm64-v8a and armeabi-v7a; clean source-tree check passed.
+Artifact upload disabled; Signing/Release/Telegram not invoked.
+No emulator or physical-device lifecycle test ran.
+
+Stage 9.44 completion status:
+- C2.1 package/storage result propagation and lock ordering: implemented and
+  exact-head CI verified at run 47854598124.
+- C2.2 result-bearing AIDL/coordinator/retry model: implemented and exact-head
+  CI verified at run 47856956287.
+- Crash-window + process admission correction: implemented and exact-head CI
+  verified at run 47858906517.
+- C2.3 full runtime/subsystem/host cleanup is still NOT COMPLETE:
+  ActivityStack/ActiveServices/UserSpace teardown, Jobs scheduler isolation,
+  Location listener cancellation + durable config purge, AccountManager
+  composite scope/session/cache purge, notification cleanup, host metadata and
+  shortcut invalidation still require truthful hooks and acceptance tests.
+- The production coordinator intentionally returns PARTIAL_RETRYABLE at the
+  first not-implemented hook; final verifier remains false. It cannot yet
+  report SUCCESS.
+- Stage 9.44 integrated T1-T100: NOT RUN.
+- Runtime/Binder/emulator/device validation: NOT RUN.

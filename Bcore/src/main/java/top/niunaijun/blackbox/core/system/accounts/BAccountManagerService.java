@@ -648,15 +648,8 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
 
         
         final String callerPkg = scope.key.virtualPackageName;
-        final Bundle trustedOptions = loginOptions == null
-                ? new Bundle() : new Bundle(loginOptions);
-        trustedOptions.putString(AccountManager.KEY_ANDROID_PACKAGE_NAME, callerPkg);
-        trustedOptions.putInt(AccountManager.KEY_CALLER_UID, scope.processSnapshot.callingUid);
-        trustedOptions.putInt(AccountManager.KEY_CALLER_PID, scope.processSnapshot.callingPid);
-
-        if (notifyOnAuthFailure) {
-            trustedOptions.putBoolean(AccountManagerCompat.KEY_NOTIFY_ON_FAILURE, true);
-        }
+        final Bundle trustedOptions = AccountScopeOptions.buildTrustedOptions(
+                scope, loginOptions, notifyOnAuthFailure);
 
         
         

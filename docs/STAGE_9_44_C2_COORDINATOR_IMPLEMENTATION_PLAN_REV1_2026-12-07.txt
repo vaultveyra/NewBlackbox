@@ -688,3 +688,75 @@ Acceptance gate:
 - No Stage 9.44 SUCCESS / DELETED tombstone until independent final verifier.
 
 END ACCOUNTMANAGER C2.3 PRE-SOURCE FREEZE
+
+
+----------------------------------------------------------------------
+9.K NOTIFICATION CLEANUP — OWNER IDENTITY / COLLISION BARRIER
+----------------------------------------------------------------------
+
+Source-audited current notification model:
+- BNotificationManagerService keeps an in-memory Map keyed by
+  packageName + "-" + virtualUserId; each NotificationRecord stores mIds as
+  Set<Integer>, plus channel and channel-group maps.
+- getNotificationId(userId, notificationId, packageName) returns
+  (packageName + userId + notificationId).hashCode().
+- enqueueNotificationWithTag currently discards the caller-supplied tag and
+  calls host NotificationManager.notify(int, Notification).
+- cancelNotificationWithTag calls host NotificationManager.cancel(int).
+- Channel and group IDs are decorated with virtual userId, but notification
+  IDs are only a 32-bit hash and have no durable owner tuple.
+- deletePackageNotification cancels every integer in one package/user record
+  and removes the in-memory record; no all-packages user sweep or independent
+  OS-level readback exists.
+- Host NotificationManager state may outlive this service process; the
+  in-memory NotificationRecord map is not durable and cannot prove ownership
+  of old untagged notifications after service restart.
+
+Safety conclusion:
+The current integer-only host notification ID is collision-prone across
+(packageName, virtualUserId, originalTag, notificationId). A target-user cleanup
+that cancels a colliding integer could cancel an unrelated sibling-user or
+host-owned notification. Do not implement a naive loop over mIds or call
+deletePackageNotification for all packages and claim exact-user deletion.
+
+Normative replacement contract before Notification hook implementation:
+1. Every newly posted virtual notification must have a stable host tag encoding
+   the complete owner tuple: virtualUserId, virtualPackageName, original caller
+   tag (including null distinction), and original notificationId. Use an
+   unambiguous length-prefixed or otherwise injective tuple encoding.
+2. Use NotificationManager.notify(hostTag, hostId, notification) and
+   NotificationManager.cancel(hostTag, hostId); never rely on 32-bit hash as
+   the sole owner identity. Distinct tuples must remain distinct even if
+   hostId collides.
+3. Persist or otherwise recover the owner mapping needed to remove notifications
+   posted by older builds. If legacy records have only untagged integer IDs and
+   ownership cannot be proven after restart, report
+   LEGACY_NOTIFICATION_OWNERSHIP_UNCONFIRMED and keep the deletion operation
+   PARTIAL_RETRYABLE. Never cancel an ambiguous integer.
+4. For exact-user deletion, snapshot all records for the exact target user,
+   cancel only host tag/id pairs whose encoded owner tuple proves the target
+   user, remove exact package/user channels and groups, and independently query
+   host NotificationManager active notifications/channels/groups to prove
+   target-tag/channel/group absence.
+5. The hook must preserve sibling users and host-owned notifications. It must
+   not use cancelAll(), global package cancellation, or a hash-only ownership
+   guess.
+6. All notification mutations (enqueue/channel/group creation) must acquire the
+   target user's active admission lease through host operation completion so
+   the deletion gate closes and drains in-flight writes before DELETING.
+7. Tests must cover same package/id across U and V, same user/id across A/B,
+   colliding host integer IDs with different tags, null/non-null caller tags,
+   service restart with persisted tag mappings, legacy untagged ambiguity,
+   exact target cancellation/readback, and failed host cancellation/readback.
+8. No Notification subsystem success may be reported until all required
+   tests pass on the exact branch head and the coordinator verifier independently
+   confirms target absence.
+
+Current disposition:
+- Notification C2.3 hook: NOT IMPLEMENTED / NOT VERIFIED.
+- Current Stage SUBSYSTEMS_PURGED coordinator path must continue to return
+  NOTIFICATION_HOOK_PENDING after Location and AccountManager hooks succeed.
+- This is a deliberate safety gate, not permission to bypass notification
+  cleanup or claim complete deletion.
+
+END NOTIFICATION OWNER / COLLISION BARRIER
